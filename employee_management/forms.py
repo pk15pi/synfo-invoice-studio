@@ -285,7 +285,7 @@ class SalaryStructureForm(StyledForm, forms.ModelForm):
     class Meta:
         model = EmployeeSalaryStructure
         fields = ['structure_type', 'effective_from', 'rate', 'divisor', 'pay_full_month', 'use_statutory_rules',
-                  'notes']
+                  'auto_arrears', 'notes']
         widgets = {'effective_from': DATE}
 
     def __init__(self, *a, employee=None, **kw):
@@ -326,6 +326,8 @@ class SalaryStructureForm(StyledForm, forms.ModelForm):
             self.add_error('rate', 'Enter the daily wage, hourly rate or contract amount.')
         if cd.get('pay_full_month') and t != EmployeeSalaryStructure.MONTHLY:
             self.add_error('pay_full_month', 'Only applies to Monthly Fixed Salary.')
+        if cd.get('auto_arrears') and t != EmployeeSalaryStructure.MONTHLY:
+            self.add_error('auto_arrears', 'Automatic arrears apply only to Monthly Fixed Salary.')
         eff = cd.get('effective_from')
         if eff and self.employee is not None:
             from .models import EmployeePayroll

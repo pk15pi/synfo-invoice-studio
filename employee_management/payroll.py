@@ -20,7 +20,7 @@ from django.utils import timezone
 from .models import (DEDUCTION_LABELS, EARNING_LABELS, UNPRORATED_EARNINGS, ZERO, AdvanceRecovery, Employee,
                      EmployeePayroll,
                      EmployeeSalaryStructure, PayrollDeduction, PayrollEarning, PayrollPeriod, PayrollSettings,
-                     SalaryComponent, StatutoryRule)
+                     PayrollArrear, SalaryComponent, StatutoryRule)
 from .validators import mask
 
 CENT = Decimal('0.01')
@@ -61,6 +61,7 @@ class Calc:
     incentive_amount: Decimal = ZERO
     additional_earnings: Decimal = ZERO
     additional_deductions: Decimal = ZERO
+    arrears: list = field(default_factory=list)
     remarks: str = ''
     monthly_salary: Decimal = ZERO
     earnings: list = field(default_factory=list)
@@ -82,16 +83,25 @@ def period_divisor(period, structure=None):
     return period.divisor_days
 
 
-def eligible_employees(period):
-    """Joined on/before month end, not left before month start, has an applicable structure."""
-    emps = (Employee.objects.filter(date_of_joining__lte=period.end)
+def _employees_in_period(period):
+    return (Employee.objects.filter(date_of_joining__lte=period.end)
             .filter(Q(date_of_leaving__isnull=True) | Q(date_of_leaving__gte=period.start))
             .select_related('department').order_by('employee_id'))
+
+
+def eligible_employees(period):
+    """Joined on/before month end, not left before month start, has an applicable structure."""
     out = []
-    for e in emps:
+    for e in _employees_in_period(period):
         if EmployeeSalaryStructure.applicable(e, period.start, period.end):
             out.append(e)
     return out
+
+
+def employees_missing_structure(period):
+    """Employees in service during the month who have no applicable salary structure."""
+    return [e for e in _employees_in_period(period)
+            if not EmployeeSalaryStructure.applicable(e, period.start, period.end)]
 
 
 def default_days(employee, period, divisor):
@@ -173,6 +183,11 @@ def calculate(employee, period, inputs=None, settings=None):
         if amt:
             label = 'Additional earnings' if code == 'other_earning' else EARNING_LABELS[code]
             c.earnings.append(Line(code + '_input', label, q2(amt)))
+    for source_period, amount in inputs.get('salary_arrears', ()):
+        amount = q2(D(amount))
+        if amount > ZERO:
+            c.arrears.append((source_period, amount))
+            c.earnings.append(Line('salary_arrears', f'Salary arrears - {source_period.label}', amount))
     c.gross = q2(sum((x.amount for x in c.earnings), ZERO))
     basic = sum((x.amount for x in c.earnings if x.code == 'basic'), ZERO)
 
@@ -275,6 +290,10 @@ def write_draft(c, payroll=None, revises=None, reason='', source=None, snapshot=
         p.deductions.all().delete()
         for i, l in enumerate(c.earnings):
             PayrollEarning.objects.create(payroll=p, code=l.code, label=l.label, amount=l.amount, order=i)
+        if payroll is None and revises is None:
+            for source_period, amount in c.arrears:
+                PayrollArrear.objects.create(employee=c.employee, payroll=p, source_period=source_period,
+                                             amount=amount)
         for i, l in enumerate(c.deductions + c.employer):
             PayrollDeduction.objects.create(payroll=p, code=l.code, label=l.label, amount=l.amount, order=i,
                                             side=l.side)
@@ -308,6 +327,77 @@ def source_for(p, inputs):
     return EmployeePayroll.SOURCE_ATTENDANCE if same else EmployeePayroll.SOURCE_OVERRIDE
 
 
+def _arrears_for(payroll):
+    source = payroll.revises if payroll.revises_id and not payroll.arrears.exists() else payroll
+    return [(row.source_period, row.amount) for row in
+            source.arrears.select_related('source_period').order_by('source_period__year', 'source_period__month')]
+
+
+def automatic_arrears(employee, period, settings=None):
+    """Calculate earlier months without a payroll or prior arrear record for an opted-in structure."""
+    settings = settings or PayrollSettings.current()
+    current_structure = EmployeeSalaryStructure.applicable(employee, period.start, period.end)
+    if (not current_structure or current_structure.structure_type != EmployeeSalaryStructure.MONTHLY
+            or not current_structure.auto_arrears):
+        return [], None
+
+    already_in_payroll = set(EmployeePayroll.objects.filter(employee=employee).values_list(
+        'period__year', 'period__month'))
+    already_recovered = set(PayrollArrear.objects.filter(employee=employee).values_list(
+        'source_period__year', 'source_period__month'))
+    arrears = []
+    year, month = employee.date_of_joining.year, employee.date_of_joining.month
+    while (year, month) < (period.year, period.month):
+        key = (year, month)
+        if key not in already_in_payroll and key not in already_recovered:
+            source_period = PayrollPeriod.objects.filter(year=year, month=month).first()
+            if source_period is None:
+                source_period = PayrollPeriod(year=year, month=month, divisor=settings.default_divisor)
+            inputs, _ = attendance_inputs(employee, source_period)
+            calc = calculate(employee, source_period, inputs, settings)
+            if calc.errors:
+                return [], f'{source_period.label}: {"; ".join(calc.errors)}'
+            if calc.gross > ZERO:
+                if source_period.pk is None:
+                    source_period.save()
+                arrears.append((source_period, calc.gross))
+        month += 1
+        if month > 12:
+            year, month = year + 1, 1
+    return arrears, None
+
+
+def prepare_generation(employee, period, inputs=None, settings=None):
+    """Build a generation calculation and its inputs, returning (prepared, error)."""
+    arrears, error = automatic_arrears(employee, period, settings)
+    if error:
+        return None, f'could not calculate salary arrears: {error}'
+    source, snapshot = EmployeePayroll.SOURCE_MANUAL, ''
+    if inputs is None:
+        inputs, summary = attendance_inputs(employee, period)
+        if inputs is not None:
+            source, snapshot = EmployeePayroll.SOURCE_ATTENDANCE, summary.as_json()
+    inputs = dict(inputs or {})
+    inputs['salary_arrears'] = arrears
+    calc = calculate(employee, period, inputs, settings)
+    if calc.errors:
+        return None, '; '.join(calc.errors)
+    return (calc, source, snapshot), None
+
+
+def generation_issues(period, existing_employee_ids=(), settings=None):
+    """Employees that cannot produce a payroll draft, with the same checks as generation."""
+    existing_ids = set(existing_employee_ids)
+    issues = []
+    for employee in eligible_employees(period):
+        if employee.pk in existing_ids:
+            continue
+        _, error = prepare_generation(employee, period, settings=settings)
+        if error:
+            issues.append((employee, error))
+    return issues
+
+
 def refresh_from_attendance(p, settings=None):
     """Re-pull LWP / leave from attendance into a draft (other inputs kept). Returns (payroll|None, calc|None)."""
     if p.is_finalized:
@@ -332,20 +422,18 @@ def generate(period, inputs_by_employee=None, settings=None):
         if EmployeePayroll.objects.filter(period=period, employee=e, is_current=True).exists():
             skipped.append((e, 'already has payroll for this month'))
             continue
-        inputs, source, snap = inputs_by_employee.get(e.pk), EmployeePayroll.SOURCE_MANUAL, ''
-        if inputs is None:
-            att, summary = attendance_inputs(e, period)
-            if att is not None:
-                inputs, source, snap = att, EmployeePayroll.SOURCE_ATTENDANCE, summary.as_json()
-        c = calculate(e, period, inputs, settings)
-        if c.errors:
-            skipped.append((e, '; '.join(c.errors)))
+        prepared, error = prepare_generation(e, period, inputs_by_employee.get(e.pk), settings)
+        if error:
+            skipped.append((e, error))
             continue
+        c, source, snap = prepared
         created.append(write_draft(c, source=source, snapshot=snap))
     return created, skipped
 
 
 def recalculate(p, inputs, settings=None):
+    inputs = dict(inputs)
+    inputs['salary_arrears'] = _arrears_for(p)
     c = calculate(p.employee, p.period, inputs, settings)
     if c.errors:
         return None, c
@@ -364,6 +452,7 @@ def finalize(payrolls):
             if p.revises_id:
                 EmployeePayroll.objects.filter(period=p.period, employee=p.employee, is_current=True).exclude(
                     pk=p.pk).update(is_current=False)
+                PayrollArrear.objects.filter(payroll=p.revises).update(payroll=p)
                 p.is_current = True
             p.status, p.finalized_at = EmployeePayroll.FINALIZED, now
             p.save()
@@ -387,6 +476,7 @@ def start_revision(original, reason):
     if EmployeePayroll.objects.filter(revises=original, status=EmployeePayroll.DRAFT).exists():
         return EmployeePayroll.objects.get(revises=original, status=EmployeePayroll.DRAFT)
     inputs = {f: getattr(original, f) for f in EmployeePayroll.INPUT_FIELDS}
+    inputs['salary_arrears'] = _arrears_for(original)
     c = calculate(original.employee, original.period, inputs)
     if c.errors:
         raise ValueError('; '.join(c.errors))

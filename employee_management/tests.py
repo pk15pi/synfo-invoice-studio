@@ -15,7 +15,7 @@ from django.urls import reverse
 
 from . import payroll as engine
 from .models import (Department, EmergencyContact, Employee, EmployeeBankAccount, EmployeeDocument,
-                     EmployeePayroll, EmployeeSalaryStructure, FinalizedRecordError, PayrollPeriod,
+                     EmployeePayroll, EmployeeSalaryStructure, FinalizedRecordError, PayrollArrear, PayrollPeriod,
                      PayrollSettings, SalaryComponent, StatutoryRule)
 from .numwords import rupees_in_words
 from .pdf.payslip import payslip_filename
@@ -458,6 +458,55 @@ class PayrollLifecycleTests(Base):
         r = self.client.get(reverse('em:payroll') + '?year=2026&month=11')
         self.assertContains(r, 'EMP001')
         self.assertContains(r, 'Refresh drafts')
+
+    def test_dashboard_explains_employees_missing_a_monthly_salary_structure(self):
+        employee = self.make_emp(first_name='NoStructure', date_of_joining=date(2026, 10, 20))
+        response = self.client.get(f'{reverse("em:payroll")}?year=2026&month=10')
+
+        self.assertContains(response, 'Employees without an effective salary structure')
+        self.assertContains(response, employee.employee_id)
+        self.assertContains(response, reverse('em:salary_new', args=[employee.pk]))
+        self.assertIn(employee, response.context['missing_structure'])
+        self.assertNotIn(employee, response.context['pending'])
+
+    def test_dashboard_highlights_calculation_errors_that_block_payroll_generation(self):
+        blocked = self.make_emp(first_name='Blocked')
+        self.structure(emp=blocked, basic='100', hra='0', other=[('deduction', 'loan', '150')])
+        period = self.period()
+
+        response = self.client.get(f'{reverse("em:payroll")}?year={period.year}&month={period.month}')
+
+        self.assertContains(response, 'Payroll not generated - action required')
+        self.assertContains(response, blocked.employee_id)
+        self.assertContains(response, 'Deductions exceed earnings')
+        self.assertIn((blocked, 'Deductions exceed earnings: net salary would be negative.'),
+                      response.context['generation_issues'])
+        self.assertNotIn(blocked, response.context['pending'])
+
+    def test_auto_arrears_include_each_missing_month_once(self):
+        employee = self.make_emp(first_name='Catchup', date_of_joining=date(2026, 10, 21))
+        self.structure(emp=employee, eff=date(2026, 10, 21), basic='65000', hra='0', auto_arrears=True)
+        self.period(2026, 10, divisor='fixed30')
+        november = self.period(2026, 11)
+
+        created, skipped = engine.generate(november)
+
+        self.assertEqual(skipped, [])
+        payroll = next(record for record in created if record.employee_id == employee.pk)
+        self.assertEqual(payroll.gross_earnings, D('88833.33'))
+        self.assertEqual(list(payroll.earnings.filter(code='salary_arrears').values_list('label', 'amount')),
+                         [('Salary arrears - October 2026', D('23833.33'))])
+        self.assertEqual(PayrollArrear.objects.filter(employee=employee, payroll=payroll).count(), 1)
+        invalid_arrear = PayrollArrear(employee=employee, payroll=payroll, source_period=november,
+                                       amount=D('1'))
+        with self.assertRaises(ValidationError):
+            invalid_arrear.full_clean()
+
+        december = self.period(2026, 12)
+        created, _ = engine.generate(december)
+        next_payroll = next(record for record in created if record.employee_id == employee.pk)
+        self.assertEqual(next_payroll.gross_earnings, D('65000.00'))
+        self.assertFalse(next_payroll.earnings.filter(code='salary_arrears').exists())
 
     def test_payroll_period_payment_date_can_be_updated(self):
         period = self.period()

@@ -365,12 +365,17 @@ def payroll_dashboard(request):
                ('net', 'net_salary'))}
     tmp = period or PayrollPeriod(year=y, month=m)
     eligible = engine.eligible_employees(tmp)
+    missing_structure = engine.employees_missing_structure(tmp)
     done = {r.employee_id for r in rows}
+    generation_issues = engine.generation_issues(tmp, done)
+    blocked_ids = {e.pk for e, _ in generation_issues}
     return render(request, T + 'payroll_dashboard.html', {
         'y': y, 'm': m, 'period': period, 'rows': rows, 'totals': totals, 'label': tmp.label,
         'months': [(i, calendar.month_name[i]) for i in range(1, 13)],
         'years': range(date.today().year - 5, date.today().year + 2),
-        'pending': [e for e in eligible if e.pk not in done], 'departments': Department.objects.all(), 'dept': dept,
+        'pending': [e for e in eligible if e.pk not in done and e.pk not in blocked_ids],
+        'missing_structure': missing_structure, 'generation_issues': generation_issues,
+        'departments': Department.objects.all(), 'dept': dept,
         'period_form': PeriodForm(instance=period) if period else None,
         'bulk_pay_form': _bulk_form(period),
         'has_draft': any(r.status == 'draft' for r in rows), 'divisors': PayrollSettings.DIVISORS,

@@ -481,6 +481,9 @@ class EmployeeSalaryStructure(models.Model):
     use_statutory_rules = models.BooleanField(
         'Calculate PF/ESI/PT/TDS from Statutory Rules', default=False,
         help_text='Off = use the fixed deduction amounts entered below.')
+    auto_arrears = models.BooleanField(
+        'Include missing-month salary as arrears', default=False,
+        help_text='Monthly only. Include earlier months with no payroll record in the next generated payroll.')
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
     notes = models.CharField(max_length=240, blank=True)
@@ -746,6 +749,29 @@ class EmployeePayroll(models.Model):
         if self.status == self.FINALIZED:
             raise FinalizedRecordError('Finalized payroll cannot be deleted.')
         return super().delete(*args, **kwargs)
+
+
+class PayrollArrear(models.Model):
+    """A prior month included once as a separately identified earning in a later payroll."""
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='payroll_arrears')
+    payroll = models.ForeignKey(EmployeePayroll, on_delete=models.CASCADE, related_name='arrears')
+    source_period = models.ForeignKey(PayrollPeriod, on_delete=models.PROTECT, related_name='arrears')
+    amount = models.DecimalField(**MONEY)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['employee', 'source_period'],
+                                               name='one_payroll_arrear_per_employee_period')]
+        ordering = ['source_period__year', 'source_period__month']
+
+    def clean(self):
+        if self.payroll_id and self.employee_id != self.payroll.employee_id:
+            raise ValidationError({'employee': 'Arrears employee must match the payroll employee.'})
+        if self.payroll_id and self.source_period_id:
+            source = (self.source_period.year, self.source_period.month)
+            target = (self.payroll.period.year, self.payroll.period.month)
+            if source >= target:
+                raise ValidationError({'source_period': 'Arrears must come from an earlier payroll period.'})
 
 
 class PayrollLine(models.Model):
