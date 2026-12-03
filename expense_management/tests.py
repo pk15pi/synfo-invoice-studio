@@ -356,6 +356,14 @@ class CategoryVendorTests(Base):
                                                                'qv-gstin': 'XYZ'})
         self.assertEqual(r.status_code, 400)
 
+    def test_vendor_types_can_be_filtered(self):
+        Vendor.objects.create(name='Freelancer One', vendor_type='freelancer')
+        Vendor.objects.create(name='Manpower One', vendor_type='manpower')
+
+        response = self.client.get(reverse('exp:vendors'), {'vendor_type': 'freelancer'})
+
+        self.assertEqual([vendor.name for vendor in response.context['rows']], ['Freelancer One'])
+
 
 class ReportTests(Base):
     def test_reports_and_exports(self):

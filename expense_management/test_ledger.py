@@ -5,6 +5,7 @@ from io import StringIO
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.urls import reverse
 
 from accounting import postings
 from accounting import services as acc
@@ -12,7 +13,7 @@ from accounting.models import Account, AccountMapping, JournalEntry
 from bank_management.tests import make_bank
 
 from . import ledger, services
-from .models import CompanyExpense
+from .models import CompanyExpense, Vendor
 from .tests import Base
 
 
@@ -57,6 +58,70 @@ class ExpenseLedgerTests(Base):
         self.assertEqual(acc.balance(bank.ledger_account), D('-10800.00'))
         with self.assertRaises(ValidationError):
             services.record_payment(e, payment_date=date(2026, 5, 16), method='upi', amount=D('1'))
+
+    def test_freelancer_tds_is_calculated_once_on_first_payment(self):
+        from compliance.models import StatutoryRule
+
+        StatutoryRule.objects.create(kind=StatutoryRule.TDS, key='194J', effective_from=date(2026, 4, 1),
+                                     params={'rate': '10', 'threshold_single': None})
+        freelancer = Vendor.objects.create(name='Freelancer', vendor_type='freelancer',
+                                           gstin='29ABCDE1234F1Z5', tds_section='194J')
+        expense = self.expense(vendor=freelancer, service_basis=CompanyExpense.BASIS_MONTHLY,
+                               amount_before_tax=D('10000'), gst_amount=D('0'), igst_amount=D('0'))
+
+        first = services.record_payment(expense, payment_date=date(2026, 5, 15), method='bank_transfer',
+                                        amount=D('4000'))
+        second = services.record_payment(expense, payment_date=date(2026, 5, 16), method='bank_transfer',
+                                         amount=D('5000'), reference='second')
+
+        expense.refresh_from_db()
+        self.assertEqual(expense.tax_treatment, CompanyExpense.TAX_TDS)
+        self.assertEqual(expense.tds_amount, D('1000.00'))
+        self.assertEqual(expense.tds_rate, D('10.0000'))
+        self.assertEqual([first.tds_amount, second.tds_amount], [D('1000.00'), D('0.00')])
+        self.assertEqual(expense.payment_status, CompanyExpense.PAID)
+        self.assertEqual(self.bal('expense.tds_payable'), D('1000.00'))
+        from compliance.registers import tds_register
+        register = tds_register(date(2026, 4, 1), date(2027, 3, 31))
+        self.assertEqual(register['totals']['vendor'], D('1000.00'))
+        self.assertContains(self.client.get(reverse('exp:expense_detail', args=[expense.pk])),
+                            'One-time deduction on first payment')
+
+    def test_service_vendor_gstin_selects_gst_and_blocks_tds(self):
+        supplier = Vendor.objects.create(name='Manpower Ltd', vendor_type='manpower',
+                                         gstin='29ABCDE1234F1Z5')
+        expense = self.expense(vendor=supplier)
+
+        self.assertEqual(expense.tax_treatment, CompanyExpense.TAX_GST)
+        with self.assertRaises(ValidationError):
+            services.record_payment(expense, payment_date=date(2026, 5, 15), method='bank_transfer',
+                                    amount=D('100'), tds_amount=D('1'))
+
+    def test_tds_service_payment_requires_a_rule_or_manual_override(self):
+        freelancer = Vendor.objects.create(name='Freelancer', vendor_type='freelancer')
+        expense = self.expense(vendor=freelancer, service_basis=CompanyExpense.BASIS_WORK,
+                               amount_before_tax=D('10000'), gst_amount=D('0'), igst_amount=D('0'))
+
+        with self.assertRaises(ValidationError):
+            services.record_payment(expense, payment_date=date(2026, 5, 15), method='bank_transfer',
+                                    amount=D('9000'))
+        payment = services.record_payment(expense, payment_date=date(2026, 5, 15), method='bank_transfer',
+                                          amount=D('9000'), tds_amount=D('1000'))
+        self.assertEqual(payment.tds_amount, D('1000.00'))
+
+    def test_finalizing_draft_snapshots_vendor_tax_policy(self):
+        freelancer = Vendor.objects.create(name='Freelancer', vendor_type='freelancer', tds_section='194J')
+        expense = CompanyExpense.objects.create(
+            expense_date=date(2026, 5, 10), vendor=freelancer, category=self.tech, description='Monthly work',
+            amount_mode=CompanyExpense.DIRECT, total_amount=D('10000'), currency='INR', exchange_rate=D('1'),
+            service_basis=CompanyExpense.BASIS_MONTHLY, is_draft=True)
+
+        response = self.client.post(reverse('exp:expense_finalize', args=[expense.pk]))
+
+        expense.refresh_from_db()
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(expense.is_draft)
+        self.assertEqual(expense.tax_treatment, CompanyExpense.TAX_TDS)
 
     def test_overpay_with_tds_blocked(self):
         e = self.expense()

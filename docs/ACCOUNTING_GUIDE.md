@@ -87,7 +87,8 @@ Run a backup first, run the dry-run, read the output, then `--apply`. Re-running
 - **GST:** expenses post gross. Input credit appears only when you mark it eligible (compliance → GST input). Reverse charge, blocked credits (s.17(5)), RCM on imports and e-invoicing are not modelled. Export/LUT invoices post 0 GST.
 - **TDS:**
   - Receivable TDS (from customer deductions) sits in `invoice.tds_receivable` until you offset it against Form 26AS. There is no automated 26AS reconciliation.
-  - Vendor TDS posts to `expense.tds_payable` with no section-wise rates or thresholds; enter amounts yourself.
+  - Freelancer, manpower-supplier and service-provider bills can use the configured section/rate and single-bill threshold. TDS is recorded once on the first payment (or can be overridden manually) and posts to `expense.tds_payable`. Annual threshold aggregation is not tracked; verify rates and treatment with your CA.
+  - GST-registered manpower/service-provider bills use invoice GST; input-credit eligibility remains a separate manual review. Other vendor types retain the existing manual TDS workflow.
   - Salary TDS is whatever the payroll deduction says.
 - **PF/ESI/PT:** they follow the statutory rules you configure. Examples load with `load_example_compliance_rules`. No rules means no deductions, as in the E2E test. Check the ceilings and state PT slabs.
 - **Foreign-currency invoices** are not posted to the ledger. Foreign expenses are converted at the entered exchange rate. There is no forex gain/loss.

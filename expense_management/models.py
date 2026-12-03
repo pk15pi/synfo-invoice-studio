@@ -139,7 +139,9 @@ class Vendor(models.Model):
     TYPES = [('hosting', 'Hosting provider'), ('software', 'Software vendor'), ('internet', 'Internet provider'),
              ('office', 'Office supplier'), ('travel', 'Travel agency'), ('consultant', 'Consultant'),
              ('professional', 'Professional services'), ('utility', 'Utility'), ('landlord', 'Landlord'),
+             ('freelancer', 'Freelancer'), ('manpower', 'Manpower supplier'), ('service', 'Services provider'),
              ('other', 'Other')]
+    SERVICE_TYPES = ('consultant', 'professional', 'manpower', 'service')
     ACTIVE, INACTIVE = 'active', 'inactive'
     vendor_code = models.CharField('Vendor ID', max_length=20, unique=True, editable=False)
     name = models.CharField('Vendor name', max_length=180, db_index=True)
@@ -153,6 +155,8 @@ class Vendor(models.Model):
     country = models.CharField(max_length=80, default='India', blank=True)
     gstin = models.CharField('GSTIN', max_length=15, blank=True, db_index=True)
     pan = models.CharField('PAN', max_length=10, blank=True)
+    tds_section = models.CharField('Default TDS section', max_length=60, blank=True,
+                                   help_text='Configured compliance rule used for TDS on freelancer/service bills.')
     website = models.URLField(blank=True)
     bank_name = models.CharField(max_length=120, blank=True)
     bank_account_number = models.CharField(max_length=34, blank=True)
@@ -187,6 +191,11 @@ class CompanyExpense(models.Model):
     STATUSES = [(UNPAID, 'Unpaid'), (PARTIAL, 'Partially Paid'), (PAID, 'Paid'), (CANCELLED, 'Cancelled')]
     BREAKUP, DIRECT = 'breakup', 'direct'
     MODES = [(BREAKUP, 'Calculate from tax breakup'), (DIRECT, 'Enter final invoice amount directly')]
+    TAX_MANUAL, TAX_GST, TAX_TDS = 'manual', 'gst', 'tds'
+    TAX_TREATMENTS = [(TAX_MANUAL, 'Existing/manual tax handling'), (TAX_GST, 'GST invoice'),
+                      (TAX_TDS, 'TDS on first payment')]
+    BASIS_MONTHLY, BASIS_WORK = 'monthly', 'work'
+    SERVICE_BASES = [(BASIS_MONTHLY, 'Monthly fixed'), (BASIS_WORK, 'Work based')]
 
     expense_id = models.CharField('Expense ID', max_length=20, unique=True, editable=False)
     expense_date = models.DateField(db_index=True)
@@ -199,6 +208,7 @@ class CompanyExpense(models.Model):
     invoice_date = models.DateField(null=True, blank=True)
     due_date = models.DateField('Payment due date', null=True, blank=True)
     amount_mode = models.CharField('Amount entry', max_length=8, choices=MODES, default=BREAKUP)
+    service_basis = models.CharField('Freelancer pay basis', max_length=10, choices=SERVICE_BASES, blank=True)
     amount_before_tax = models.DecimalField(**MONEY)
     gst_amount = models.DecimalField('GST amount', **MONEY)
     cgst_amount = models.DecimalField('CGST', **MONEY)
@@ -207,6 +217,11 @@ class CompanyExpense(models.Model):
     other_taxes = models.DecimalField(**MONEY)
     discount = models.DecimalField(**MONEY)
     total_amount = models.DecimalField('Total invoice amount', **MONEY)
+    tax_treatment = models.CharField(max_length=10, choices=TAX_TREATMENTS, default=TAX_MANUAL, editable=False)
+    tds_section = models.CharField('TDS section', max_length=60, blank=True)
+    tds_amount = models.DecimalField('TDS withheld for this bill', max_digits=14, decimal_places=2, null=True,
+                                     blank=True, help_text='Blank until TDS is recorded on the first payment.')
+    tds_rate = models.DecimalField('TDS rate snapshot', max_digits=7, decimal_places=4, null=True, blank=True)
     currency = models.CharField(max_length=5, choices=CURRENCIES, default='INR')
     exchange_rate = models.DecimalField('Exchange rate to INR', help_text='1 for INR. Used to show INR totals in reports.',
                                         **RATE)
@@ -266,10 +281,29 @@ class CompanyExpense(models.Model):
 
     def clean(self):
         errors = {}
+        if self.vendor_id:
+            if self.vendor.vendor_type == 'freelancer':
+                self.tax_treatment = self.TAX_TDS
+                if not self.service_basis:
+                    errors['service_basis'] = 'Choose monthly fixed or work-based freelancer pay.'
+            elif self.vendor.vendor_type in Vendor.SERVICE_TYPES:
+                self.tax_treatment = self.TAX_GST if self.vendor.gstin else self.TAX_TDS
+            else:
+                self.tax_treatment = self.TAX_MANUAL
+            if not self.tds_section:
+                self.tds_section = self.vendor.tds_section
+            if self.vendor.vendor_type != 'freelancer':
+                self.service_basis = ''
+        else:
+            self.tax_treatment = self.TAX_MANUAL
+            self.service_basis = ''
         for f in ('amount_before_tax', 'gst_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'other_taxes',
                   'discount', 'total_amount'):
             if (getattr(self, f) or ZERO) < 0:
                 errors[f] = 'Amounts cannot be negative.'
+        if self.tax_treatment == self.TAX_TDS and any(
+                (getattr(self, f) or ZERO) for f in ('gst_amount', 'cgst_amount', 'sgst_amount', 'igst_amount')):
+            errors['gst_amount'] = 'GST cannot be entered for a freelancer or a supplier without a GSTIN.'
         split = (self.cgst_amount or ZERO) + (self.sgst_amount or ZERO) + (self.igst_amount or ZERO)
         if split and not self.gst_amount:
             self.gst_amount = q2(split)

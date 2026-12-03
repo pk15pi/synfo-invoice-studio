@@ -125,7 +125,7 @@ class ExpenseFormComboTests(Base):
 
     EXPENSE_SELECTS = (
         "vendor", "category", "subcategory", "amount_mode", "currency",
-        "client", "project", "department", "employee", "relates_to_fy",
+        "service_basis", "tds_section", "client", "project", "department", "employee", "relates_to_fy",
     )
     CLAIM_SELECTS = (
         "employee", "category", "subcategory", "currency", "client", "project", "relates_to_fy",
@@ -139,6 +139,8 @@ class ExpenseFormComboTests(Base):
         form = CompanyExpenseForm()
         for name in self.EXPENSE_SELECTS:
             self.assertEqual(form.fields[name].widget.attrs.get("data-combo"), name, name)
+        self.assertIn(("monthly", "Monthly fixed"), form.fields["service_basis"].choices)
+        self.assertIn(("work", "Work based"), form.fields["service_basis"].choices)
         self.assertIn(self.PRIOR_SNIPPET, form.fields["is_prior_period"].help_text)
         self.assertTrue(form.fields["relates_to_fy"].disabled)
         self.assertTrue(form.fields["prior_period_note"].disabled)

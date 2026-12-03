@@ -78,10 +78,13 @@ def _clear_prior_period_fields(cleaned):
 
 
 class CompanyExpenseForm(StyledForm):
+    tds_section = forms.ChoiceField(required=False)
+
     class Meta:
         model = CompanyExpense
         fields = ['expense_date', 'vendor', 'category', 'subcategory', 'description', 'invoice_number', 'invoice_date',
-                  'due_date', 'amount_mode', 'amount_before_tax', 'gst_amount', 'cgst_amount', 'sgst_amount',
+                  'due_date', 'service_basis', 'tds_section', 'amount_mode', 'amount_before_tax', 'gst_amount',
+                  'cgst_amount', 'sgst_amount',
                   'igst_amount', 'other_taxes', 'discount', 'total_amount', 'currency', 'exchange_rate', 'client',
                   'project', 'department', 'employee', 'remarks', 'is_prior_period', 'relates_to_fy',
                   'prior_period_note']
@@ -105,6 +108,12 @@ class CompanyExpenseForm(StyledForm):
         self.fields['exchange_rate'].widget.attrs.update(step='0.0001', min='0')
         self.fields['total_amount'].help_text = 'Auto = before tax + GST + other taxes - discount (or enter directly).'
         self.fields['cgst_amount'].help_text = 'Optional split for the GST report.'
+        self.fields['service_basis'].help_text = 'For freelancers, choose whether this bill is monthly fixed or work based.'
+        self.fields['tds_section'].help_text = 'Select the configured section for automatic one-time TDS on the first payment.'
+        self.fields['tds_section'].choices = _tds_section_choices(
+            self.instance.tds_section or (self.instance.vendor.tds_section if self.instance.vendor_id else ''))
+        if self.instance.vendor_id and not self.initial.get('tds_section'):
+            self.initial['tds_section'] = self.instance.vendor.tds_section
         _combo_selects(self)
         _prior_period_ui(self)
 
@@ -117,6 +126,11 @@ class CompanyExpenseForm(StyledForm):
                 d[f] = ZERO
                 setattr(self.instance, f, ZERO)
         d = _clear_prior_period_fields(d)
+        vendor = d.get('vendor')
+        if vendor:
+            if not d.get('tds_section'):
+                d['tds_section'] = vendor.tds_section
+                self.instance.tds_section = vendor.tds_section
         if not d.get('is_prior_period'):
             self.instance.relates_to_fy = None
             self.instance.prior_period_note = ''
@@ -139,6 +153,10 @@ class PaymentForm(forms.Form):
         super().__init__(*a, **kw)
         from bank_management.models import BankAccount
         self.fields['bank'].queryset = BankAccount.objects.filter(active=True)
+        if 'tds_amount' in self.fields:
+            self.fields['tds_amount'].help_text = (
+                'Leave blank to calculate TDS from the configured section. Freelancer/service bills deduct it once '
+                'on the first payment; enter an amount to override.')
         for f in self.fields.values():
             f.widget.attrs.setdefault('class', 'field')
 
@@ -183,11 +201,20 @@ class ClaimForm(StyledForm):
 
 
 class VendorForm(StyledForm):
+    tds_section = forms.ChoiceField(label='Default TDS section', required=False)
+
     class Meta:
         model = Vendor
         fields = ['name', 'vendor_type', 'contact_person', 'mobile', 'email', 'address', 'city', 'state', 'country',
-                  'gstin', 'pan', 'website', 'bank_name', 'bank_account_number', 'ifsc', 'remarks', 'status']
+                  'gstin', 'pan', 'tds_section', 'website', 'bank_name', 'bank_account_number', 'ifsc', 'remarks',
+                  'status']
         widgets = {'address': forms.Textarea(attrs={'rows': 2}), 'remarks': forms.Textarea(attrs={'rows': 2})}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields['tds_section'].choices = _tds_section_choices(self.instance.tds_section)
+        self.fields['tds_section'].help_text = (
+            'Default configured section used for TDS on freelancer or non-GST manpower/service bills.')
 
     def clean_gstin(self):
         import re
@@ -195,6 +222,10 @@ class VendorForm(StyledForm):
         if v and not re.match(GSTIN_RE, v):
             raise forms.ValidationError('GSTIN must be 15 characters, e.g. 06AABFQ2999K1ZQ.')
         return v
+
+    def clean_tds_section(self):
+        from compliance.models import StatutoryRule
+        return StatutoryRule.norm_key(StatutoryRule.TDS, self.cleaned_data.get('tds_section', ''))
 
     def clean_pan(self):
         v = (self.cleaned_data.get('pan') or '').upper().strip()
@@ -207,9 +238,18 @@ class VendorForm(StyledForm):
         return v
 
 
+def _tds_section_choices(current=''):
+    from compliance.models import StatutoryRule
+    sections = list(StatutoryRule.objects.filter(
+        kind=StatutoryRule.TDS, active=True).order_by('key').values_list('key', flat=True).distinct())
+    if current and current not in sections:
+        sections.append(current)
+    return [('', '---------')] + [(section, section) for section in sections]
+
+
 class QuickVendorForm(VendorForm):
     class Meta(VendorForm.Meta):
-        fields = ['name', 'vendor_type', 'gstin', 'mobile', 'email', 'city', 'state']
+        fields = ['name', 'vendor_type', 'gstin', 'tds_section', 'mobile', 'email', 'city', 'state']
 
 
 class CategoryForm(StyledForm):

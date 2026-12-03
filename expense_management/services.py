@@ -26,11 +26,28 @@ def to_decimal(v, field='amount'):
     return q2(d)
 
 
+def calculate_bill_tds(expense, payment_date):
+    """Return one-time bill TDS in document currency, using the configured rule and INR threshold."""
+    from compliance.services import RuleNotConfigured, expected_tds
+
+    section = expense.tds_section or (expense.vendor.tds_section if expense.vendor_id else '')
+    if not section:
+        raise ValidationError({'tds_amount': 'Choose a configured TDS section on the vendor or bill.'})
+    exchange_rate = expense.exchange_rate or Decimal('1')
+    taxable = q2((expense.amount_before_tax or expense.total_amount) * exchange_rate)
+    try:
+        result = expected_tds(taxable, section, payment_date)
+    except RuleNotConfigured as ex:
+        raise ValidationError({'tds_amount': str(ex)}) from ex
+    amount = q2(result['amount'] / exchange_rate)
+    return amount, result['rule'].P('rate'), section
+
+
 # --------------------------------------------------------------------------- company expense payments
 def record_payment(expense, *, payment_date, method, amount, reference='', bank_account='', remarks='', bank=None,
                    tds_amount=None):
     amount = to_decimal(amount)
-    tds = q2(to_decimal(tds_amount, 'tds_amount')) if tds_amount not in (None, '') else ZERO
+    has_tds_override = tds_amount not in (None, '')
     with transaction.atomic():
         exp = CompanyExpense.objects.select_for_update().get(pk=expense.pk)
         if exp.is_cancelled:
@@ -39,8 +56,30 @@ def record_payment(expense, *, payment_date, method, amount, reference='', bank_
             raise ValidationError('Finalize this draft before recording a payment.')
         if amount <= 0:
             raise ValidationError({'amount': 'Payment amount must be greater than zero.'})
+        tds = q2(to_decimal(tds_amount, 'tds_amount')) if has_tds_override else ZERO
         if tds < 0:
             raise ValidationError({'tds_amount': 'TDS cannot be negative.'})
+        tds_rate = None
+        tds_snapshot = False
+        if exp.tax_treatment == CompanyExpense.TAX_TDS:
+            if exp.tds_amount is None:
+                if has_tds_override:
+                    tds_section = exp.tds_section or (exp.vendor.tds_section if exp.vendor_id else '')
+                else:
+                    tds, tds_rate, tds_section = calculate_bill_tds(exp, payment_date)
+                exp.tds_amount = tds
+                exp.tds_rate = tds_rate
+                exp.tds_section = tds_section
+                tds_snapshot = True
+            else:
+                if tds > 0:
+                    raise ValidationError({'tds_amount': 'TDS has already been deducted once for this bill.'})
+                tds = ZERO
+        elif exp.tax_treatment == CompanyExpense.TAX_GST:
+            if tds > 0:
+                raise ValidationError({'tds_amount': 'TDS cannot be deducted for this GST-registered supplier bill.'})
+        elif not has_tds_override:
+            tds = ZERO
         outstanding = exp.outstanding_amount
         if amount + tds > outstanding:
             raise ValidationError({'amount': f'Payment {amount} + TDS {tds} exceeds the outstanding amount {outstanding}.'})
@@ -51,6 +90,9 @@ def record_payment(expense, *, payment_date, method, amount, reference='', bank_
                                                  reference=(reference or '').strip(), bank_account=bank_account or '',
                                                  remarks=remarks or '', bank=bank, tds_amount=tds)
         post_payment(p)
+        if tds_snapshot:
+            CompanyExpense.objects.filter(pk=exp.pk).update(
+                tds_amount=exp.tds_amount, tds_rate=exp.tds_rate, tds_section=exp.tds_section)
         exp.refresh_status()
     expense.payment_status = exp.payment_status
     return p

@@ -381,7 +381,7 @@ Once an employee's payroll for a month is finalized, that month's attendance is 
 
 App `expense_management` (all pages under `/expenses/`, nav menu "Expense Management"; local-only, no login).
 
-- Company expenses: vendor bills with GST/TDS, partial payments (atomic), status from payments, attachments (PDF/JPG/PNG) stored privately under `EMPLOYEE_PRIVATE_ROOT/expenses/` and included in `manage.py backup_data`.
+- Company expenses: vendor bills with GST/TDS, partial payments (atomic), status from payments, attachments (PDF/JPG/PNG) stored privately under `EMPLOYEE_PRIVATE_ROOT/expenses/` and included in `manage.py backup_data`. Freelancer vendors support monthly-fixed or work-based bills; configured TDS for freelancers and non-GST manpower/service suppliers is withheld once on the first payment. GST-registered manpower/service supplier bills use invoice GST, with input-credit eligibility reviewed separately.
 - Employee claims: Draft -> Submitted -> Approved/Rejected/Returned -> Reimbursed (partial reimbursements supported), review queue at `/expenses/claims/review/`.
 - Categories/subcategories (seeded by migration 0002), vendors, All Expenses list, reports with CSV/XLSX/PDF export; Indian financial-year (Apr-Mar) filters.
 - Money is stored as Decimal in INR; foreign currency uses the stored exchange rate.

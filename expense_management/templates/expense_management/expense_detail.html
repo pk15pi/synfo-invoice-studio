@@ -7,6 +7,8 @@
 <div class="panel"><div class="panel-head"><h2>Details</h2></div><dl class="xm-dl">
 <dt>Expense date</dt><dd>{{ exp.expense_date|date:"d-m-Y" }}</dd>
 <dt>Vendor</dt><dd>{% if exp.vendor %}<a href="{% url 'exp:vendor_detail' exp.vendor.pk %}">{{ exp.vendor.name }}</a>{% if exp.vendor.gstin %} &middot; GSTIN {{ exp.vendor.gstin }}{% endif %}{% else %}-{% endif %}</dd>
+{% if exp.service_basis %}<dt>Freelancer pay basis</dt><dd>{{ exp.get_service_basis_display }}</dd>{% endif %}
+{% if exp.tax_treatment == 'tds' %}<dt>TDS treatment</dt><dd>One-time deduction on first payment{% if exp.tds_section %} &middot; Section {{ exp.tds_section }}{% endif %}{% if exp.tds_amount != None %} &middot; {{ exp.tds_amount|money:exp.currency }}{% if exp.tds_rate != None %} at {{ exp.tds_rate }}%{% endif %}{% else %} &middot; Pending first payment{% endif %}</dd>{% elif exp.tax_treatment == 'gst' %}<dt>Tax treatment</dt><dd>GST invoice; GST input eligibility remains subject to review.</dd>{% endif %}
 <dt>Category</dt><dd>{{ exp.category.name }}{% if exp.subcategory %} / {{ exp.subcategory.name }}{% endif %}</dd>
 <dt>Description</dt><dd>{{ exp.description }}</dd>
 <dt>Invoice no. / date</dt><dd>{{ exp.invoice_number|default:"-" }} / {{ exp.invoice_date|date:"d-m-Y"|default:"-" }}</dd>

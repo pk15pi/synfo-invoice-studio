@@ -305,6 +305,7 @@ def expense_finalize(request, pk):
         with transaction.atomic():
             exp.is_draft = False
             exp.payment_status = CompanyExpense.UNPAID
+            exp.full_clean()
             exp.save()
         messages.success(request, f'{exp.expense_id} finalized and posted to the ledger. You can now record payment.')
     except ValidationError as e:
@@ -595,9 +596,13 @@ def vendors(request):
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(vendor_code__icontains=q) | Q(gstin__icontains=q)
                        | Q(city__icontains=q) | Q(contact_person__icontains=q))
+    vendor_type = request.GET.get('vendor_type', '')
+    if vendor_type in dict(Vendor.TYPES):
+        qs = qs.filter(vendor_type=vendor_type)
     if request.GET.get('status') in (Vendor.ACTIVE, Vendor.INACTIVE):
         qs = qs.filter(status=request.GET['status'])
-    return render(request, 'expense_management/vendors.html', dict(rows=qs, q=q, params=request.GET))
+    return render(request, 'expense_management/vendors.html', dict(
+        rows=qs, q=q, params=request.GET, vendor_types=Vendor.TYPES, vendor_type=vendor_type))
 
 
 @local_only

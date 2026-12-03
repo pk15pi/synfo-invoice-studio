@@ -5,11 +5,14 @@
 <h3 class="xm-section">Bill details</h3>
 {% include 'expense_management/_field.html' with field=form.expense_date %}
 <div class="form-field" id="wrap-vendor"><label for="id_vendor">Vendor</label><div style="display:flex;gap:6px">{{ form.vendor }}<button type="button" class="button secondary" id="qv-open" title="Add a new vendor without leaving this form">+ New</button></div>{% for e in form.vendor.errors %}<small style="color:#b42318">{{ e }}</small>{% endfor %}</div>
+{% include 'expense_management/_field.html' with field=form.service_basis %}
 {% include 'expense_management/_field.html' with field=form.category %}{% include 'expense_management/_field.html' with field=form.subcategory %}
 {% include 'expense_management/_field.html' with field=form.description %}{% include 'expense_management/_field.html' with field=form.invoice_number %}
 {% include 'expense_management/_field.html' with field=form.invoice_date %}{% include 'expense_management/_field.html' with field=form.due_date %}
 <h3 class="xm-section">Amounts</h3>
 {% include 'expense_management/_field.html' with field=form.amount_mode %}{% include 'expense_management/_field.html' with field=form.currency %}{% include 'expense_management/_field.html' with field=form.exchange_rate %}
+{% include 'expense_management/_field.html' with field=form.tds_section %}
+<p class="muted">Freelancer bills use TDS even when the freelancer has a GSTIN. Manpower/service vendors use GST when a GSTIN is on file; without one, TDS is deducted once on the first payment. GST input eligibility is still reviewed separately.</p>
 {% include 'expense_management/_field.html' with field=form.amount_before_tax %}{% include 'expense_management/_field.html' with field=form.gst_amount %}
 {% include 'expense_management/_field.html' with field=form.cgst_amount %}{% include 'expense_management/_field.html' with field=form.sgst_amount %}{% include 'expense_management/_field.html' with field=form.igst_amount %}
 {% include 'expense_management/_field.html' with field=form.other_taxes %}{% include 'expense_management/_field.html' with field=form.discount %}{% include 'expense_management/_field.html' with field=form.total_amount %}
