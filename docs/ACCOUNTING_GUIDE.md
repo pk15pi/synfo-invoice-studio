@@ -87,7 +87,8 @@ Run a backup first, run the dry-run, read the output, then `--apply`. Re-running
 - **GST:** expenses post gross. Input credit appears only when you mark it eligible (compliance → GST input). Reverse charge, blocked credits (s.17(5)), RCM on imports and e-invoicing are not modelled. Export/LUT invoices post 0 GST.
 - **TDS:**
   - Receivable TDS (from customer deductions) sits in `invoice.tds_receivable` until you offset it against Form 26AS. There is no automated 26AS reconciliation.
-  - Freelancer, manpower-supplier and service-provider bills can use the configured section/rate and single-bill threshold. TDS is recorded once on the first payment (or can be overridden manually) and posts to `expense.tds_payable`. Annual threshold aggregation is not tracked; verify rates and treatment with your CA.
+  - Freelancer bills can be entered as a monthly fixed fee plus quantity/rate work lines. The app calculates the line totals and generates a company-prepared service statement (not a tax invoice). Its TDS/net-payable figures are estimates until the first payment, when TDS is calculated using the payment date and configured section/rate. TDS is recorded once per bill and posts to `expense.tds_payable`; annual threshold aggregation is not tracked. Verify rates and treatment with your CA.
+  - Manpower-supplier and service-provider bills can use the configured section/rate and single-bill threshold. TDS is recorded once on the first payment (or can be overridden manually) and posts to `expense.tds_payable`.
   - GST-registered manpower/service-provider bills use invoice GST; input-credit eligibility remains a separate manual review. Other vendor types retain the existing manual TDS workflow.
   - Salary TDS is whatever the payroll deduction says.
 - **PF/ESI/PT:** they follow the statutory rules you configure. Examples load with `load_example_compliance_rules`. No rules means no deductions, as in the E2E test. Check the ceilings and state PT slabs.

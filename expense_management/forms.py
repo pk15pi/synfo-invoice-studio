@@ -5,7 +5,7 @@ from employee_management.validators import validate_ifsc, validate_pan
 from invoice_app.models import Client, ProjectTemplate
 
 from .models import (PAYMENT_METHODS, CompanyExpense, CompanyExpenseAttachment, EmployeeExpenseAttachment,
-                     EmployeeExpenseClaim, ExpenseCategory, ExpenseSubcategory, Vendor)
+                     EmployeeExpenseClaim, ExpenseCategory, ExpenseSubcategory, FreelancerBillLine, Vendor)
 
 DATE = forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d')
 GSTIN_RE = r'^[0-9]{2}[A-Z0-9]{10}[0-9A-Z]{3}$'
@@ -268,6 +268,73 @@ class AttachmentTypeForm(forms.Form):
     def __init__(self, choices, *a, **kw):
         super().__init__(*a, **kw)
         self.fields['doc_type'] = forms.ChoiceField(choices=choices, widget=forms.Select(attrs={'class': 'field'}))
+
+
+class FreelancerBillForm(forms.Form):
+    expense_date = forms.DateField(label='Bill date', widget=DATE)
+    vendor = forms.ModelChoiceField(queryset=Vendor.objects.none(), label='Freelancer')
+    service_basis = forms.ChoiceField(label='Pay basis', choices=CompanyExpense.SERVICE_BASES)
+    service_fixed_fee = forms.DecimalField(label='Monthly fixed fee', max_digits=14, decimal_places=2,
+                                           min_value=0, required=False, initial=0)
+    category = forms.ModelChoiceField(queryset=ExpenseCategory.objects.none())
+    subcategory = forms.ModelChoiceField(queryset=ExpenseSubcategory.objects.none(), required=False)
+    description = forms.CharField(max_length=300, help_text='Short summary shown on the expense ledger.')
+    invoice_number = forms.CharField(label='Freelancer invoice number (if provided)', max_length=60, required=False)
+    invoice_date = forms.DateField(required=False, widget=DATE)
+    due_date = forms.DateField(label='Payment due date', required=False, widget=DATE)
+    currency = forms.ChoiceField(choices=CompanyExpense._meta.get_field('currency').choices, initial='INR')
+    exchange_rate = forms.DecimalField(max_digits=12, decimal_places=4, min_value=0.0001, initial=1)
+    tds_section = forms.ChoiceField(label='TDS section', required=False)
+    client = forms.ModelChoiceField(queryset=Client.objects.all(), required=False)
+    project = forms.ModelChoiceField(queryset=ProjectTemplate.objects.all(), required=False)
+    department = forms.ModelChoiceField(queryset=Department.objects.all(), required=False)
+    remarks = forms.CharField(max_length=300, required=False, widget=forms.Textarea(attrs={'rows': 2}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        vendor_qs = Vendor.objects.filter(status=Vendor.ACTIVE, vendor_type='freelancer')
+        initial_vendor = self.initial.get('vendor')
+        if initial_vendor:
+            vendor_qs = Vendor.objects.filter(pk__in=list(vendor_qs.values_list('pk', flat=True)) +
+                                               [getattr(initial_vendor, 'pk', initial_vendor)])
+            if not self.initial.get('tds_section'):
+                self.initial['tds_section'] = getattr(initial_vendor, 'tds_section', '')
+        self.fields['vendor'].queryset = vendor_qs
+        self.fields['category'].queryset = ExpenseCategory.objects.filter(
+            active=True, category_type__in=[ExpenseCategory.COMPANY, ExpenseCategory.BOTH])
+        self.fields['subcategory'].queryset = ExpenseSubcategory.objects.filter(active=True)
+        self.fields['tds_section'].choices = _tds_section_choices(
+            getattr(initial_vendor, 'tds_section', '') if initial_vendor else '')
+        self.fields['tds_section'].help_text = (
+            'TDS is calculated using the configured rule when the first payment is recorded.')
+        self.fields['service_fixed_fee'].widget.attrs.update(step='0.01', min='0')
+        self.fields['exchange_rate'].widget.attrs.update(step='0.0001', min='0.0001')
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', 'field')
+
+
+class FreelancerWorkLineForm(forms.Form):
+    description = forms.CharField(max_length=180, label='Service / work description')
+    work_period = forms.CharField(max_length=60, label='Work date / period', required=False,
+                                  help_text='For example, 1-30 Nov 2026.')
+    quantity = forms.DecimalField(max_digits=12, decimal_places=3, min_value=0.001)
+    unit = forms.ChoiceField(choices=FreelancerBillLine.UNITS, required=False)
+    unit_rate = forms.DecimalField(max_digits=14, decimal_places=2, min_value=0, label='Rate per unit')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', 'field')
+
+    def clean(self):
+        data = super().clean()
+        if any(data.get(name) not in (None, '') for name in ('description', 'quantity', 'unit_rate')) and not data.get('unit'):
+            self.add_error('unit', 'Choose a unit for this work line.')
+        return data
+
+
+FreelancerWorkLineFormSet = forms.formset_factory(
+    FreelancerWorkLineForm, extra=3, can_delete=True, max_num=100, validate_max=True)
 
 
 COMPANY_DOC_TYPES = CompanyExpenseAttachment.TYPES

@@ -1,10 +1,12 @@
 """UI action rules for the expense module: Edit only when editable, locked documents, no redundant buttons."""
 from datetime import date
+from decimal import Decimal as D
 
+from django.core.exceptions import ValidationError
 from django.urls import reverse
 
 from . import services
-from .models import CompanyExpense, EmployeeExpenseClaim as C
+from .models import CompanyExpense, EmployeeExpenseClaim as C, Vendor
 from .tests import Base, pdf
 
 
@@ -201,7 +203,6 @@ class ExpenseFormComboTests(Base):
         for name in self.EXPENSE_SELECTS:
             self.assertIn(f'data-combo="{name}"', body, name)
         self.assertIn(self.PRIOR_SNIPPET, body)
-        # Unticked create: Relates to FY rendered disabled
         self.assertRegex(body, r'id="id_relates_to_fy"[^>]*disabled|disabled[^>]*id="id_relates_to_fy"')
         self.assertRegex(body, r'id="id_prior_period_note"[^>]*disabled|disabled[^>]*id="id_prior_period_note"')
 
@@ -226,10 +227,117 @@ class ExpenseFormComboTests(Base):
         r = self.client.get(reverse("exp:expense_edit", args=[e.pk]))
         self.assertEqual(r.status_code, 200)
         body = r.content.decode()
-        # When prior is ticked, relates_to_fy must NOT be disabled
         self.assertIn('id="id_relates_to_fy"', body)
         self.assertNotRegex(body, r'<select[^>]*id="id_relates_to_fy"[^>]*disabled')
-        self.assertIn('checked', body)  # prior checkbox
+        self.assertIn('checked', body)
+
+
+class FreelancerBillWorkflowTests(Base):
+    def bill_data(self, **overrides):
+        data = {
+            'expense_date': '2026-11-30',
+            'vendor': str(Vendor.objects.create(name='Freelancer One', vendor_type='freelancer').pk),
+            'service_basis': 'monthly',
+            'service_fixed_fee': '1000',
+            'category': str(self.tech.pk),
+            'subcategory': '',
+            'description': 'November freelancer services',
+            'invoice_number': '',
+            'invoice_date': '',
+            'due_date': '',
+            'currency': 'INR',
+            'exchange_rate': '1',
+            'tds_section': '',
+            'client': '',
+            'project': '',
+            'department': '',
+            'remarks': '',
+            'lines-TOTAL_FORMS': '3',
+            'lines-INITIAL_FORMS': '0',
+            'lines-MIN_NUM_FORMS': '0',
+            'lines-MAX_NUM_FORMS': '100',
+            'lines-0-description': 'Design support',
+            'lines-0-work_period': 'Nov 2026',
+            'lines-0-quantity': '3',
+            'lines-0-unit': 'hour',
+            'lines-0-unit_rate': '100',
+            'lines-1-description': 'Testing work',
+            'lines-1-work_period': 'Nov 2026',
+            'lines-1-quantity': '2',
+            'lines-1-unit': 'task',
+            'lines-1-unit_rate': '250',
+        }
+        data.update(overrides)
+        return data
+
+    def test_bill_calculates_monthly_fee_and_work_lines_and_downloads_statement(self):
+        from compliance.models import StatutoryRule
+
+        StatutoryRule.objects.create(kind=StatutoryRule.TDS, key='194J', effective_from=date(2026, 4, 1),
+                                     params={'rate': '10', 'threshold_single': None})
+        data = self.bill_data()
+        data['tds_section'] = '194J'
+        page = self.client.get(reverse('exp:freelancer_bill_new') + f"?vendor={data['vendor']}")
+        self.assertContains(page, 'Calculated bill total')
+        self.assertContains(page, 'Add work line')
+        response = self.client.post(reverse('exp:freelancer_bill_new'), data)
+        self.assertEqual(response.status_code, 302)
+        expense = CompanyExpense.objects.get(description='November freelancer services')
+        self.assertEqual(expense.amount_before_tax, D('1800.00'))
+        self.assertEqual(expense.total_amount, D('1800.00'))
+        self.assertEqual(expense.service_fixed_fee, D('1000.00'))
+        self.assertEqual(list(expense.freelancer_lines.values_list('line_total', flat=True)),
+                         [D('300.00'), D('500.00')])
+        self.assertTrue(expense.is_draft)
+        self.assertEqual(expense.tax_treatment, CompanyExpense.TAX_TDS)
+
+        statement = self.client.get(reverse('exp:freelancer_statement', args=[expense.pk]))
+        self.assertEqual(statement.status_code, 200)
+        self.assertEqual(statement['Content-Type'], 'application/pdf')
+        self.assertIn(b'%PDF', statement.content[:10])
+        import pymupdf
+        document = pymupdf.open(stream=statement.content, filetype='pdf')
+        text = '\n'.join(page.get_text() for page in document)
+        self.assertIn('not a tax invoice', text)
+        self.assertIn('Design support', text)
+        self.assertIn('1,800.00', text)
+        self.assertIn('180.00 (estimate)', text)
+        self.assertIn('1,620.00 (estimated)', text)
+
+        detail = self.client.get(reverse('exp:expense_detail', args=[expense.pk]))
+        self.assertContains(detail, 'Freelancer bill breakdown')
+        self.assertContains(detail, 'Download service statement PDF')
+
+        self.client.post(reverse('exp:expense_finalize', args=[expense.pk]))
+        line = expense.freelancer_lines.first()
+        line.quantity = D('4')
+        with self.assertRaises(ValidationError):
+            line.save()
+
+    def test_bill_requires_positive_fixed_fee_or_work_line(self):
+        data = self.bill_data(service_fixed_fee='0')
+        for key in list(data):
+            if key.startswith('lines-0-') or key.startswith('lines-1-'):
+                data[key] = ''
+        response = self.client.post(reverse('exp:freelancer_bill_new'), data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Enter a monthly fixed fee or at least one work line.')
+        self.assertFalse(CompanyExpense.objects.filter(description='November freelancer services').exists())
+
+    def test_work_based_bill_uses_quantity_times_rate_without_monthly_fee(self):
+        response = self.client.post(
+            reverse('exp:freelancer_bill_new'),
+            self.bill_data(service_basis='work', service_fixed_fee='0'))
+        self.assertEqual(response.status_code, 302)
+        expense = CompanyExpense.objects.get(description='November freelancer services')
+        self.assertEqual(expense.service_fixed_fee, D('0.00'))
+        self.assertEqual(expense.amount_before_tax, D('800.00'))
+        self.assertEqual(expense.total_amount, D('800.00'))
+
+    def test_vendor_profile_links_to_freelancer_bill(self):
+        freelancer = Vendor.objects.create(name='Freelancer Link', vendor_type='freelancer')
+        response = self.client.get(reverse('exp:vendor_detail', args=[freelancer.pk]))
+        self.assertContains(response, reverse('exp:freelancer_bill_new') + f'?vendor={freelancer.pk}')
 
 
 class ClaimMenuNameTests(Base):

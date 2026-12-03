@@ -2,12 +2,13 @@
 (no auth in this app by design: keep it bound to 127.0.0.1)."""
 import calendar
 from datetime import date
+from decimal import Decimal
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max, Min, Q, Sum
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -19,10 +20,11 @@ from invoice_app.table_sorting import apply_queryset_sort, sort_table_values
 
 from . import exports, reports, services
 from .forms import (CLAIM_DOC_TYPES, COMPANY_DOC_TYPES, CategoryForm, ClaimForm, CompanyExpenseForm, PaymentForm,
-                    QuickVendorForm, ReimbursementForm, SubcategoryForm, VendorForm)
+                    FreelancerBillForm, FreelancerWorkLineFormSet, QuickVendorForm, ReimbursementForm, SubcategoryForm,
+                    VendorForm)
 from .fy import PERIODS, fy_choices, months_between, today
 from .models import (CompanyExpense, CompanyExpenseAttachment, EmployeeExpenseAttachment, EmployeeExpenseClaim,
-                     ExpenseCategory, ExpenseSubcategory, Vendor)
+                     ExpenseCategory, ExpenseSubcategory, FreelancerBillLine, Vendor, q2)
 
 C = EmployeeExpenseClaim
 
@@ -263,6 +265,8 @@ def _save_uploads(request, parent, choices):
 @local_only
 def expense_form(request, pk=None):
     exp = get_object_or_404(CompanyExpense, pk=pk) if pk else None
+    if exp and exp.vendor_id and exp.vendor.vendor_type == 'freelancer':
+        return redirect('exp:freelancer_bill_edit', exp.pk)
     if exp and exp.is_cancelled:
         messages.error(request, 'Cancelled expenses are read-only.')
         return redirect('exp:expense_detail', exp.pk)
@@ -289,6 +293,116 @@ def expense_form(request, pk=None):
         form=form, exp=exp, upload_errors=upload_errors, doc_types=COMPANY_DOC_TYPES,
         vendor_form=QuickVendorForm(prefix='qv'),
         projects=ProjectTemplate.objects.select_related('client')))
+
+
+@local_only
+def freelancer_bill_form(request, pk=None):
+    expense = get_object_or_404(CompanyExpense, pk=pk) if pk else None
+    if expense and (expense.is_cancelled or not expense.is_draft or not expense.vendor_id
+                    or expense.vendor.vendor_type != 'freelancer'):
+        messages.error(request, 'Only an editable freelancer draft can be changed here.')
+        return redirect('exp:expense_detail', expense.pk)
+
+    initial = {'expense_date': today(), 'currency': 'INR', 'exchange_rate': 1}
+    if expense:
+        saved_lines = list(expense.freelancer_lines.values(
+            'description', 'work_period', 'quantity', 'unit', 'unit_rate'))
+        basis = expense.service_basis or CompanyExpense.BASIS_MONTHLY
+        fixed_fee = expense.service_fixed_fee
+        if not saved_lines and fixed_fee == 0 and basis == CompanyExpense.BASIS_MONTHLY:
+            fixed_fee = expense.amount_before_tax
+        initial.update(
+            expense_date=expense.expense_date, vendor=expense.vendor, service_basis=basis,
+            service_fixed_fee=fixed_fee, category=expense.category, subcategory=expense.subcategory,
+            description=expense.description, invoice_number=expense.invoice_number, invoice_date=expense.invoice_date,
+            due_date=expense.due_date, currency=expense.currency, exchange_rate=expense.exchange_rate,
+            tds_section=expense.tds_section, client=expense.client, project=expense.project,
+            department=expense.department, remarks=expense.remarks)
+        if not saved_lines and fixed_fee == 0 and expense.amount_before_tax > 0:
+            saved_lines = [{'description': expense.description, 'work_period': '', 'quantity': Decimal('1'),
+                            'unit': 'item', 'unit_rate': expense.amount_before_tax}]
+        line_initial = saved_lines
+    elif (request.GET.get('vendor') or '').isdigit():
+        initial['vendor'] = get_object_or_404(
+            Vendor, pk=request.GET['vendor'], vendor_type='freelancer', status=Vendor.ACTIVE)
+
+    if not expense:
+        line_initial = []
+    form = FreelancerBillForm(request.POST or None, initial=initial)
+    line_formset = FreelancerWorkLineFormSet(
+        request.POST or None, initial=line_initial, prefix='lines')
+    if request.method == 'POST':
+        form_valid = form.is_valid()
+        lines_valid = line_formset.is_valid()
+        if form_valid and lines_valid:
+            data = form.cleaned_data
+            fixed_fee = data['service_fixed_fee'] or Decimal('0')
+            bill_lines = [line.cleaned_data for line in line_formset.forms
+                          if line.cleaned_data and not line.cleaned_data.get('DELETE')]
+            if data['service_basis'] == CompanyExpense.BASIS_WORK and fixed_fee:
+                form.add_error('service_fixed_fee', 'A work-based bill uses itemized work lines, not a monthly fee.')
+            if not bill_lines and fixed_fee <= 0:
+                form.add_error(None, 'Enter a monthly fixed fee or at least one work line.')
+            before_tax = q2(fixed_fee + sum(
+                (q2(line['quantity'] * line['unit_rate']) for line in bill_lines), Decimal('0')))
+            if before_tax <= 0:
+                form.add_error(None, 'The freelancer bill amount must be greater than zero.')
+            if form.is_valid():
+                try:
+                    with transaction.atomic():
+                        obj = expense or CompanyExpense()
+                        obj.expense_date = data['expense_date']
+                        obj.vendor = data['vendor']
+                        obj.category = data['category']
+                        obj.subcategory = data['subcategory']
+                        obj.description = data['description']
+                        obj.invoice_number = data['invoice_number']
+                        obj.invoice_date = data['invoice_date']
+                        obj.due_date = data['due_date']
+                        obj.amount_mode = CompanyExpense.BREAKUP
+                        obj.service_basis = data['service_basis']
+                        obj.service_fixed_fee = fixed_fee if data['service_basis'] == CompanyExpense.BASIS_MONTHLY else 0
+                        obj.amount_before_tax = before_tax
+                        obj.gst_amount = obj.cgst_amount = obj.sgst_amount = obj.igst_amount = Decimal('0')
+                        obj.other_taxes = obj.discount = Decimal('0')
+                        obj.total_amount = before_tax
+                        obj.tds_section = data['tds_section'] or data['vendor'].tds_section
+                        obj.currency = data['currency']
+                        obj.exchange_rate = data['exchange_rate']
+                        obj.client = data['client']
+                        obj.project = data['project']
+                        obj.department = data['department']
+                        obj.remarks = data['remarks']
+                        obj.is_draft = True
+                        obj.full_clean()
+                        obj.save()
+                        obj.freelancer_lines.all().delete()
+                        for line_data in bill_lines:
+                            line = FreelancerBillLine(
+                                expense=obj, description=line_data['description'],
+                                work_period=line_data['work_period'], quantity=line_data['quantity'],
+                                unit=line_data['unit'], unit_rate=line_data['unit_rate'])
+                            line.full_clean()
+                            line.save()
+                    messages.success(request, f'{obj.expense_id} freelancer bill saved as a draft.')
+                    return redirect('exp:expense_detail', obj.pk)
+                except ValidationError as error:
+                    form.add_error(None, _errs(error))
+    return render(request, 'expense_management/freelancer_bill_form.html', dict(
+        form=form, line_formset=line_formset, expense=expense,
+        projects=ProjectTemplate.objects.select_related('client')))
+
+
+@local_only
+def freelancer_statement(request, pk):
+    expense = get_object_or_404(
+        CompanyExpense.objects.select_related('vendor'), pk=pk, vendor__vendor_type='freelancer')
+    if expense.is_cancelled:
+        raise Http404
+    from .freelancer_documents import freelancer_service_statement
+    response = HttpResponse(freelancer_service_statement(expense), content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{expense.expense_id}-service-statement.pdf"'
+    return response
 
 
 @local_only

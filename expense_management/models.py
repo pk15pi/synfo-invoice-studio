@@ -209,6 +209,7 @@ class CompanyExpense(models.Model):
     due_date = models.DateField('Payment due date', null=True, blank=True)
     amount_mode = models.CharField('Amount entry', max_length=8, choices=MODES, default=BREAKUP)
     service_basis = models.CharField('Freelancer pay basis', max_length=10, choices=SERVICE_BASES, blank=True)
+    service_fixed_fee = models.DecimalField('Monthly fixed fee', **MONEY)
     amount_before_tax = models.DecimalField(**MONEY)
     gst_amount = models.DecimalField('GST amount', **MONEY)
     cgst_amount = models.DecimalField('CGST', **MONEY)
@@ -297,8 +298,8 @@ class CompanyExpense(models.Model):
         else:
             self.tax_treatment = self.TAX_MANUAL
             self.service_basis = ''
-        for f in ('amount_before_tax', 'gst_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'other_taxes',
-                  'discount', 'total_amount'):
+        for f in ('service_fixed_fee', 'amount_before_tax', 'gst_amount', 'cgst_amount', 'sgst_amount', 'igst_amount',
+                  'other_taxes', 'discount', 'total_amount'):
             if (getattr(self, f) or ZERO) < 0:
                 errors[f] = 'Amounts cannot be negative.'
         if self.tax_treatment == self.TAX_TDS and any(
@@ -373,6 +374,58 @@ class CompanyExpense(models.Model):
             CompanyExpense.objects.filter(pk=self.pk).update(payment_status=new, updated_at=timezone.now())
             self.payment_status = new
         return new
+
+
+class FreelancerBillLine(models.Model):
+    UNITS = [('hour', 'Hour'), ('day', 'Day'), ('task', 'Task'), ('month', 'Month'),
+             ('item', 'Item'), ('other', 'Other')]
+    expense = models.ForeignKey(CompanyExpense, on_delete=models.PROTECT, related_name='freelancer_lines')
+    description = models.CharField(max_length=180)
+    work_period = models.CharField('Work date / period', max_length=60, blank=True)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    unit = models.CharField(max_length=10, choices=UNITS, default='hour')
+    unit_rate = models.DecimalField('Rate per unit', max_digits=14, decimal_places=2)
+    line_total = models.DecimalField(max_digits=14, decimal_places=2, default=ZERO, editable=False)
+
+    class Meta:
+        ordering = ['id']
+
+    def clean(self):
+        errors = {}
+        if self.expense_id:
+            expense = CompanyExpense.objects.select_related('vendor').get(pk=self.expense_id)
+            if not expense.vendor_id or expense.vendor.vendor_type != 'freelancer':
+                errors['expense'] = 'Work lines can only be attached to a freelancer bill.'
+            elif not expense.is_editable:
+                errors['expense'] = 'Finalized or cancelled freelancer bill lines cannot be changed.'
+        if self.quantity is None or self.quantity <= 0:
+            errors['quantity'] = 'Quantity must be greater than zero.'
+        if self.unit_rate is None or self.unit_rate < 0:
+            errors['unit_rate'] = 'Rate cannot be negative.'
+        if self.quantity is not None and self.unit_rate is not None and not errors:
+            self.line_total = q2(self.quantity * self.unit_rate)
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.expense_id:
+            expense = CompanyExpense.objects.select_related('vendor').get(pk=self.expense_id)
+            if not expense.vendor_id or expense.vendor.vendor_type != 'freelancer':
+                raise ValidationError('Work lines can only be attached to a freelancer bill.')
+            if not expense.is_editable:
+                raise ValidationError('Finalized or cancelled freelancer bill lines cannot be changed.')
+        self.line_total = q2(self.quantity * self.unit_rate)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.expense_id:
+            expense = CompanyExpense.objects.get(pk=self.expense_id)
+            if not expense.is_editable:
+                raise ValidationError('Finalized or cancelled freelancer bill lines cannot be changed.')
+        return super().delete(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.description} - {self.line_total}'
 
 
 class CompanyExpensePayment(models.Model):
