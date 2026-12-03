@@ -414,6 +414,20 @@ class PeriodForm(StyledForm, forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['payment_date'].required = False
         self.fields['payment_date'].help_text = 'Planned payment date for this payroll period.'
+        self.fields['divisor'].widget.attrs['title'] = 'Choose how payroll days are divided to calculate salary.'
+        self.fields['payment_date'].widget.attrs['title'] = self.fields['payment_date'].help_text
+
+
+class PayrollFinalizeForm(StyledForm, forms.Form):
+    payment_date = forms.DateField(
+        label='Payment date', required=False, widget=DATE,
+        help_text='Planned salary payment date for this month; saved and retained when drafts are refreshed.')
+
+    def __init__(self, *args, period, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.is_bound:
+            self.initial.setdefault('payment_date', period.payment_date)
+        self.fields['payment_date'].widget.attrs['title'] = self.fields['payment_date'].help_text
 
 
 class SalaryPaymentForm(StyledForm, forms.Form):
@@ -428,6 +442,10 @@ class SalaryPaymentForm(StyledForm, forms.Form):
         super().__init__(*args, **kwargs)
         from bank_management.models import BankAccount
         self.fields['bank_account'].queryset = BankAccount.objects.filter(active=True)
+        self.fields['payment_date'].widget.attrs['title'] = 'Enter the date the salary payment is made.'
+        self.fields['bank_account'].widget.attrs['title'] = 'Choose the paying bank account, or leave blank for the default.'
+        self.fields['mode'].widget.attrs['title'] = 'Choose how the salary will be paid.'
+        self.fields['reference'].widget.attrs['title'] = 'Enter the bank transaction or payment reference, if available.'
 
 
 class BulkSalaryPaymentForm(SalaryPaymentForm):

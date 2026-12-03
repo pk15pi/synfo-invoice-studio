@@ -342,7 +342,7 @@ def _bulk_form(period):
     from .forms import BulkSalaryPaymentForm
     if not period:
         return None
-    return BulkSalaryPaymentForm(initial={'payment_date': date.today()})
+    return BulkSalaryPaymentForm(initial={'payment_date': period.payment_date or date.today()})
 
 
 def payroll_dashboard(request):
@@ -369,6 +369,7 @@ def payroll_dashboard(request):
     done = {r.employee_id for r in rows}
     generation_issues = engine.generation_issues(tmp, done)
     blocked_ids = {e.pk for e, _ in generation_issues}
+    from .forms import PayrollFinalizeForm
     return render(request, T + 'payroll_dashboard.html', {
         'y': y, 'm': m, 'period': period, 'rows': rows, 'totals': totals, 'label': tmp.label,
         'months': [(i, calendar.month_name[i]) for i in range(1, 13)],
@@ -377,6 +378,7 @@ def payroll_dashboard(request):
         'missing_structure': missing_structure, 'generation_issues': generation_issues,
         'departments': Department.objects.all(), 'dept': dept,
         'period_form': PeriodForm(instance=period) if period else None,
+        'finalize_form': PayrollFinalizeForm(period=period) if period else None,
         'bulk_pay_form': _bulk_form(period),
         'has_draft': any(r.status == 'draft' for r in rows), 'divisors': PayrollSettings.DIVISORS,
         'default_divisor': PayrollSettings.current().default_divisor,
@@ -528,6 +530,12 @@ def payroll_detail(request, rid):
 @require_POST
 def payroll_finalize(request, pid):
     period = get_object_or_404(PayrollPeriod, pk=pid)
+    from .forms import PayrollFinalizeForm
+    form = PayrollFinalizeForm(request.POST, period=period)
+    if not form.is_valid():
+        for errs in form.errors.values():
+            _msg_errors(request, ValidationError(errs))
+        return redirect(f"{reverse('em:payroll')}?year={period.year}&month={period.month}")
     ids = request.POST.getlist('ids')
     qs = period.payrolls.filter(status='draft')
     if ids:
@@ -539,6 +547,9 @@ def payroll_finalize(request, pid):
     except ValidationError as ex:
         messages.error(request, 'Not finalized - ledger posting failed: ' + '; '.join(ex.messages))
         return redirect(f"{reverse('em:payroll')}?year={period.year}&month={period.month}")
+    if form.cleaned_data['payment_date'] and period.payment_date != form.cleaned_data['payment_date']:
+        period.payment_date = form.cleaned_data['payment_date']
+        period.save(update_fields=['payment_date'])
     messages.success(request, f'{len(done)} payroll record(s) finalized for {period.label}. They are now read-only.')
     if missing:
         messages.warning(request, 'No bank account on file for: ' + ', '.join(missing))

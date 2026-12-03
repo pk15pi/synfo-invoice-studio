@@ -535,16 +535,20 @@ class PayrollLifecycleTests(Base):
         self.st.components.filter(code='basic').update(amount=D('31000'))
         self.emp.designation = 'Director'
         self.emp.save()
+        period.payment_date = date(2026, 11, 30)
+        period.save(update_fields=['payment_date'])
 
         response = self.client.post(reverse('em:payroll_refresh_drafts', args=[period.pk]))
         self.assertRedirects(response, f'{reverse("em:payroll")}?year={period.year}&month={period.month}')
         draft.refresh_from_db()
         finalized.refresh_from_db()
+        period.refresh_from_db()
         self.assertEqual(draft.gross_earnings, D('41566.67'))
         self.assertEqual(draft.lwp_days, D('1.00'))
         self.assertEqual(draft.snap_designation, 'Director')
         self.assertEqual(finalized.status, EmployeePayroll.FINALIZED)
         self.assertEqual(finalized.snap_designation, 'Engineer')
+        self.assertEqual(period.payment_date, date(2026, 11, 30))
 
     def test_refresh_drafts_reports_invalid_recalculations(self):
         period = self.period()
@@ -600,8 +604,8 @@ class PayrollLifecycleTests(Base):
 
         response = self.client.get(f'{reverse("em:payroll")}?year={period.year}&month={period.month}')
         html = response.content.decode()
-        self.assertIn(f'<tr class="leaving"><td><input type="checkbox" name="ids" value="{EmployeePayroll.objects.get(period=period, employee=emp_a).pk}" checked></td><td>{emp_a.employee_id}</td>', html)
-        self.assertIn(f'<tr class="leaving"><td><input type="checkbox" name="ids" value="{EmployeePayroll.objects.get(period=period, employee=emp_b).pk}" checked></td><td>{emp_b.employee_id}</td>', html)
+        self.assertIn(f'<tr class="leaving"><td><input type="checkbox" name="ids" value="{EmployeePayroll.objects.get(period=period, employee=emp_a).pk}" checked title="Include this draft in payroll finalization."></td><td>{emp_a.employee_id}</td>', html)
+        self.assertIn(f'<tr class="leaving"><td><input type="checkbox" name="ids" value="{EmployeePayroll.objects.get(period=period, employee=emp_b).pk}" checked title="Include this draft in payroll finalization."></td><td>{emp_b.employee_id}</td>', html)
 
     def test_finalize_freezes_and_snapshots(self):
         p = self.period()

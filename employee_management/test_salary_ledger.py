@@ -120,7 +120,25 @@ class PayrollLedgerTests(TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertEqual(self.bal('payroll.salary_payable'), D('0.00'))
         self.assertEqual(SalaryPayment.objects.count(), 3)
+        dashboard = self.client.get(f'{reverse("em:payroll")}?year={self.per.year}&month={self.per.month}')
+        self.assertEqual([row.salary['status'] for row in dashboard.context['rows']], ['paid', 'paid'])
         r = self.client.get(reverse('em:payroll_detail', args=[p1.pk]))
         self.assertContains(r, 'Salary payments')
         rows = RS.payroll_payable(date(2026, 11, 30))
         self.assertTrue(all(x['outstanding'] == 0 for x in rows))
+
+    def test_finalize_payment_date_is_saved_and_used_as_bulk_default(self):
+        response = self.client.post(
+            reverse('em:payroll_finalize', args=[self.per.pk]),
+            {'ids': [self.p1.pk], 'payment_date': '2026-10-29'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.per.refresh_from_db()
+        self.assertEqual(self.per.payment_date, date(2026, 10, 29))
+        dashboard = self.client.get(f'{reverse("em:payroll")}?year={self.per.year}&month={self.per.month}')
+        self.assertEqual(dashboard.context['bulk_pay_form']['payment_date'].value(), date(2026, 10, 29))
+        self.assertEqual(
+            dashboard.context['finalize_form'].fields['payment_date'].widget.attrs['title'],
+            'Planned salary payment date for this month; saved and retained when drafts are refreshed.')
+        self.assertContains(dashboard, 'title="Planned salary payment date for this month; saved and retained when drafts are refreshed."')
