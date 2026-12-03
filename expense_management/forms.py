@@ -1,4 +1,5 @@
 from django import forms
+from django.core.exceptions import ValidationError
 
 from employee_management.models import Department, Employee
 from employee_management.validators import validate_ifsc, validate_pan
@@ -161,6 +162,45 @@ class PaymentForm(forms.Form):
             f.widget.attrs.setdefault('class', 'field')
 
 
+class FreelancerSettlementForm(forms.Form):
+    payment_date = forms.DateField(widget=DATE, input_formats=['%Y-%m-%d', '%d-%m-%Y'])
+    method = forms.ChoiceField(choices=PAYMENT_METHODS)
+    reference = forms.CharField(label='Transaction reference', max_length=80, required=False)
+    bank_account = forms.CharField(label='Bank account used', max_length=120, required=False)
+    bank = forms.ModelChoiceField(label='Paid from (ledger)', queryset=None, required=False,
+                                  empty_label='Default bank account')
+    tds_amount = forms.DecimalField(label='TDS override', max_digits=14, decimal_places=2, min_value=0,
+                                    required=False, help_text='Leave blank to calculate TDS from the configured section.')
+    remarks = forms.CharField(max_length=300, required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from bank_management.models import BankAccount
+        self.fields['bank'].queryset = BankAccount.objects.filter(active=True)
+        for name, field in self.fields.items():
+            field.widget.attrs.setdefault('class', 'field')
+            if isinstance(field.widget, forms.Select):
+                field.widget.attrs.setdefault('data-combo', f'freelancer-settlement-{name}')
+
+
+class PaymentConfirmationEmailForm(forms.Form):
+    to_email = forms.EmailField(label='Send to')
+    subject = forms.CharField(max_length=200)
+    body = forms.CharField(label='Message', widget=forms.Textarea(attrs={'rows': 7}))
+    attach_documents = forms.BooleanField(
+        label='Attach payment receipt (and freelancer bill, if applicable)',
+        required=False,
+        initial=True,
+        help_text='Uncheck to send only the email text.',
+    )
+
+    def clean_subject(self):
+        subject = self.cleaned_data['subject'].strip()
+        if '\r' in subject or '\n' in subject:
+            raise ValidationError('Subject must be a single line.')
+        return subject
+
+
 class ReimbursementForm(PaymentForm):
     payment_date = None
     tds_amount = None
@@ -309,8 +349,10 @@ class FreelancerBillForm(forms.Form):
             'TDS is calculated using the configured rule when the first payment is recorded.')
         self.fields['service_fixed_fee'].widget.attrs.update(step='0.01', min='0')
         self.fields['exchange_rate'].widget.attrs.update(step='0.0001', min='0.0001')
-        for field in self.fields.values():
+        for name, field in self.fields.items():
             field.widget.attrs.setdefault('class', 'field')
+            if isinstance(field.widget, forms.Select):
+                field.widget.attrs.setdefault('data-combo', f'freelancer-{name}')
 
 
 class FreelancerWorkLineForm(forms.Form):
@@ -323,8 +365,10 @@ class FreelancerWorkLineForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for field in self.fields.values():
+        for name, field in self.fields.items():
             field.widget.attrs.setdefault('class', 'field')
+            if isinstance(field.widget, forms.Select):
+                field.widget.attrs.setdefault('data-combo', f'freelancer-line-{name}')
 
     def clean(self):
         data = super().clean()
@@ -334,7 +378,7 @@ class FreelancerWorkLineForm(forms.Form):
 
 
 FreelancerWorkLineFormSet = forms.formset_factory(
-    FreelancerWorkLineForm, extra=3, can_delete=True, max_num=100, validate_max=True)
+    FreelancerWorkLineForm, extra=1, can_delete=True, max_num=100, validate_max=True)
 
 
 COMPANY_DOC_TYPES = CompanyExpenseAttachment.TYPES

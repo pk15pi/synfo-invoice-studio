@@ -205,3 +205,29 @@ tr.total td{font-weight:700;background:#f4f8fb}
 @media(max-width:460px){
   .all-expenses-filters{grid-template-columns:minmax(0,1fr)}
 }
+
+.payment-receipt-filters{gap:10px;align-items:flex-end}
+.payment-receipt-filters .standard-period-filter{flex:1 1 100%;gap:8px}
+.payment-receipt-filters .compact-filter-label{min-width:135px}
+.payment-receipt-filters .qb-combo-list{max-height:160px}
+.payment-receipt-filters .qb-combo-list li{padding:2px 6px;font-size:9px;line-height:1.2}
+.payment-receipt-filters .payment-receipt-search{flex:1 1 220px}
+.payment-receipt-filters .payment-period-summary{flex:1 1 100%}
+.payment-receipt-table{min-width:900px}
+.payment-receipt-table td small{display:block;color:var(--muted,#6d7d89);font-size:11px}
+.payment-payee-type{font-weight:700}
+.payment-receipt-details{row-gap:7px}
+.payment-receipt-note{margin-top:16px;font-size:12px}
+.payment-email-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px}
+.payment-email-form .form-field{min-width:0}
+.payment-email-form .field{width:100%;max-width:100%;min-width:0}
+.payment-email-form .payment-email-body{grid-column:1/-1}
+.payment-email-form textarea{min-height:150px;resize:vertical}
+.payment-email-form .payment-email-attachment{flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}
+.payment-email-form .payment-email-attachment input{width:auto}
+.payment-email-form .payment-email-attachment small{flex-basis:100%}
+.payment-email-form .form-actions{grid-column:1/-1}
+@media(max-width:640px){
+  .payment-email-form{grid-template-columns:minmax(0,1fr)}
+  .payment-email-form .payment-email-body,.payment-email-form .form-actions{grid-column:1}
+}

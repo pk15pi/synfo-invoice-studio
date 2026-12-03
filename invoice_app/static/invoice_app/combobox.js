@@ -138,6 +138,16 @@
 
   window.QBCombobox = {
     get(name) { return combos[name]; },
+    enhance(selectOrId) {
+      const el = typeof selectOrId === 'string' ? document.getElementById(selectOrId) : selectOrId;
+      if (!el || !el.matches('select[data-combo]')) return;
+      const existing = Object.values(combos).find(x => x.select === el);
+      if (existing) { existing.sync(); return; }
+      const base = el.dataset.combo || el.id || 'dynamic';
+      let name = base;
+      while (Object.prototype.hasOwnProperty.call(combos, name)) name = `${base}-${++uid}`;
+      combos[name] = build(el);
+    },
     refresh(selectOrId) {
       const el = typeof selectOrId === 'string' ? document.getElementById(selectOrId) : selectOrId;
       if (!el) return;

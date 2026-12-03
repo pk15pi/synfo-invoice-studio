@@ -435,6 +435,16 @@ _add("exp:expense_payment", "Record expense payment", "Record payment against a 
      ["Confirm the expense and outstanding amount.", "Enter the actual payment date, amount, method and reference.", "Save and verify the remaining balance."],
      rules=["Do not record a payment unless it is supported by bank/cash evidence. Avoid paying more than the verified outstanding amount."],
      related=["Expense details, bank transactions and accounting."])
+_add("exp:payment_receipts", "Payment receipts", "Review recorded company expense payments and filter by period, payee, category or method.",
+     "Open a payment receipt to review its recorded transaction details and send an optional confirmation email.",
+     ["Choose a calendar/FY/custom period and any payee or expense filters.", "Open a payment to review its date, method, reference, bank details and amounts.", "Download the generated receipt or email the payee; attachments are optional."],
+     rules=["The receipt is generated from the saved payment record and is not bank-issued proof of transfer.", "Freelancer confirmations include the company-prepared service statement when attachments are selected."],
+     related=["Expense details, vendor records, freelancer bills and outgoing email settings."])
+_add("exp:payment_receipt", "Expense payment receipt", "Review one recorded expense payment and send its confirmation to the payee.",
+     "The payment receipt includes recorded payment details; the email can be sent with or without PDF attachments.",
+     ["Verify the payee, date, method, amount and transaction reference.", "Confirm the recipient address and message.", "Leave attachments checked to include the payment receipt PDF and, for freelancers, the service statement; uncheck for text-only email."],
+     rules=["Email sending uses the configured outgoing mail account.", "The generated receipt reflects application data and is not bank-issued proof of transfer."],
+     related=["Payment receipts, expense details and outgoing email settings."])
 _add("exp:claims", "Employee expense claims", "Review employee-submitted reimbursement claims.",
      "Claims track employee-paid business costs awaiting review or reimbursement.",
      ["Filter the list by employee, date or status.", "Open a claim to review amount, purpose and attachments.", "Use the review queue for approval and reimbursement steps."],

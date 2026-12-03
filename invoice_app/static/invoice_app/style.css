@@ -373,6 +373,14 @@ td{font-variant-numeric:tabular-nums}
 .compact-entry-form p:has(>label)>label{font-size:12px;font-weight:700;color:#435462}
 .compact-entry-form p:has(>label)>input,.compact-entry-form p:has(>label)>select,.compact-entry-form p:has(>label)>textarea{grid-column:2;width:100%;max-width:440px}
 .compact-entry-form p:has(>label)>.muted,.compact-entry-form p:has(>label)>.errorlist{grid-column:2}
+.due-date-entry-form{width:100%;max-width:none;margin-inline:0}
+.due-date-entry-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px}
+.due-date-entry-field{display:grid;align-content:start;gap:4px;min-width:0}
+.due-date-entry-field>label{font-size:12px;font-weight:700;color:#435462}
+.due-date-entry-field>input:not([type=checkbox]),.due-date-entry-field>select,.due-date-entry-field>textarea{width:100%;max-width:none;min-width:0}
+.due-date-entry-field>input[type=checkbox]{width:18px;height:18px;justify-self:start;margin:2px 0}
+.due-date-entry-field>.muted,.due-date-entry-field>.errorlist{font-size:11px}
+@media(max-width:640px){.due-date-entry-fields{grid-template-columns:minmax(0,1fr)}}
 .document-profile-form p{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr);align-items:center;gap:6px 12px;margin:0 0 14px}
 .document-profile-form p>label{font-size:12px;font-weight:700;color:#435462}
 .document-profile-form p>input,.document-profile-form p>select,.document-profile-form p>textarea{grid-column:2;width:100%;max-width:440px;min-height:38px;border:1px solid #d9e2e9;border-radius:6px;padding:8px 10px;color:var(--ink)}
@@ -828,6 +836,37 @@ footer{margin-top:24px;border-color:#e0e7ed;background:rgba(255,255,255,.42)}
 .heading-actions .field{width:auto;min-width:120px}
 .heading-actions .rp-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:7px}
 @media(max-width:850px){.page-heading.split .heading-actions{justify-content:flex-start}.heading-actions .rp-actions{justify-content:flex-start}}
+
+/* Statutory rule editor */
+.rule-form{
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:16px 20px;
+ max-width:860px;
+}
+.rule-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.rule-field>label,.rule-active-control label{font-size:12px;font-weight:700;color:#40576a}
+.rule-field>input:not([type=checkbox]),.rule-field>select,.rule-field>textarea{
+ width:100%;max-width:100%;min-width:0;min-height:40px;padding:8px 10px;
+ border:1px solid #d5e0e8;border-radius:7px;background:#fff;color:var(--ink);
+ font:inherit;font-size:13px;
+}
+.rule-field>input:focus,.rule-field>select:focus,.rule-field>textarea:focus{
+ outline:3px solid rgba(67,139,190,.2);border-color:#76a9ce;
+}
+.rule-field>textarea{min-height:145px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.rule-field-wide{grid-column:1/-1}
+.rule-field-active{justify-content:flex-start}
+.rule-active-control{display:flex;align-items:center;gap:9px;min-height:40px}
+.rule-active-control input{width:17px;height:17px;margin:0;accent-color:var(--navy)}
+.rule-help{color:var(--muted);font-size:11px;line-height:1.45}
+.rule-errors{color:#a43c3c;font-size:12px}
+.rule-errors ul{margin:0;padding-left:18px}
+.rule-form-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:9px;padding-top:4px;border-top:1px solid #edf1f4}
+@media(max-width:640px){
+ .rule-form{grid-template-columns:minmax(0,1fr);gap:14px}
+ .rule-field-wide,.rule-form-actions{grid-column:1}
+}
 
 /* Project-wide compact controls and long-table readability. */
 .button{

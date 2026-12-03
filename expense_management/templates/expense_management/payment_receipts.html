@@ -1,0 +1,56 @@
+{% extends 'expense_management/xm_base.html' %}{% load pagination_ui %}{% load filter_ui %}{% load exp_tags %}{% load static %}{% block xm_title %}Payment receipts{% endblock %}{% block xm %}
+<div class="page-heading">
+    <div><p class="eyebrow">Expense Management</p><h1>Payment receipts</h1>
+        <p class="muted">Review recorded payments and send a confirmation to the payee.</p></div>
+</div>
+<form class="qb-filter-form panel filters payment-receipt-filters" method="get" data-filter-form>
+    {% include 'invoice_app/_standard_period_filter.html' %}
+    <label class="compact-filter-label"><span>Payee type</span>
+        <select class="field" name="payee_type">
+            {% for value, label in payee_types %}<option value="{{ value }}"{% if payee_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+    </label>
+    <label class="compact-filter-label"><span>Expense category</span>
+        <select class="field" name="category" data-combo="payment-receipt-category"><option value="">All categories</option>
+            {% for category in categories %}<option value="{{ category.pk }}"{% if category_id == category.pk|stringformat:'s' %} selected{% endif %}>{{ category.name }}</option>{% endfor %}
+        </select>
+    </label>
+    <label class="compact-filter-label"><span>Vendor / freelancer</span>
+        <select class="field" name="vendor" data-combo="payment-receipt-vendor"><option value="">All vendors</option>
+            {% for vendor in vendors %}<option value="{{ vendor.pk }}"{% if vendor_id == vendor.pk|stringformat:'s' %} selected{% endif %}>{{ vendor.name }}{% if vendor.vendor_type == 'freelancer' %} (Freelancer){% endif %}</option>{% endfor %}
+        </select>
+    </label>
+    <label class="compact-filter-label"><span>Payment method</span>
+        <select class="field" name="method"><option value="">All methods</option>
+            {% for value, label in payment_methods %}<option value="{{ value }}"{% if method == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+    </label>
+    <label class="compact-filter-label payment-receipt-search"><span>Search</span>
+        <input class="field" type="search" name="q" value="{{ q }}" placeholder="Expense ID, payee, or reference">
+    </label>
+    {% filter_actions %}
+    <span class="muted payment-period-summary">Showing <b>{{ period.label }}</b> ({{ period.start|date:"d-m-Y" }} &ndash; {{ period.end|date:"d-m-Y" }})</span>
+</form>
+<div class="panel">
+    <div class="panel-head"><h2>Recorded payments</h2><span class="muted">{{ payments.count }} payment{{ payments.count|pluralize }}</span></div>
+    <div class="table-wrap">
+        <table class="payment-receipt-table"><thead><tr>
+            <th>Paid date</th><th>Expense</th><th>Payee</th><th>Category / description</th>
+            <th>Method / transaction reference</th><th class="num">Paid / TDS</th><th>Receipt</th>
+        </tr></thead>
+        {% paginate payments as qb_pg1 %}<tbody>
+        {% for payment in qb_pg1 %}<tr>
+            <td>{{ payment.payment_date|date:"d-m-Y" }}</td>
+            <td><a href="{% url 'exp:expense_detail' payment.expense_id %}">{{ payment.expense.expense_id }}</a></td>
+            <td>{% if payment.expense.vendor %}{{ payment.expense.vendor.name }}{% if payment.expense.vendor.vendor_type == 'freelancer' %}<small class="payment-payee-type">Freelancer</small>{% endif %}{% elif payment.expense.employee %}{{ payment.expense.employee.full_name }}{% else %}Not recorded{% endif %}</td>
+            <td>{{ payment.expense.category.name }}<small>{{ payment.expense.description }}</small></td>
+            <td>{{ payment.get_method_display }}<small>{{ payment.reference|default:"No transaction reference" }}</small></td>
+            <td class="num">{{ payment.amount|money:payment.expense.currency }}<small>TDS {{ payment.tds_amount|money:payment.expense.currency }}</small></td>
+            <td><a class="button secondary" href="{% url 'exp:payment_receipt' payment.pk %}">View / email</a></td>
+        </tr>{% empty %}<tr><td colspan="7" class="empty">No payments match this period and these filters.</td></tr>{% endfor %}
+        </tbody></table>
+        {% pager qb_pg1 %}
+    </div>
+</div>
+<script src="{% static 'invoice_app/combobox.js' %}"></script>
+{% endblock %}

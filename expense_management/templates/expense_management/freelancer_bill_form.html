@@ -4,19 +4,18 @@
 <form class="panel" method="post" id="freelancer-bill-form">{% csrf_token %}{% include 'expense_management/_form_errors.html' %}
 <div class="form-grid">
 <h3 class="xm-section">Bill details</h3>
-{% for field in form %}{% if field.name != 'service_fixed_fee' and field.name != 'client' and field.name != 'project' and field.name != 'department' and field.name != 'remarks' %}{% include 'expense_management/_field.html' with field=field %}{% endif %}{% endfor %}
+{% for field in form %}{% if field.name != 'service_fixed_fee' and field.name != 'client' and field.name != 'project' and field.name != 'department' and field.name != 'remarks' %}{% if field.name == 'tds_section' %}<div class="form-field" id="wrap-{{ field.name }}"><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>{{ field }}<small class="muted">{{ field.help_text }} <a href="{% url 'compliance:rules' %}?kind=tds_section">Configure TDS rules</a></small>{% for e in field.errors %}<small style="color:#b42318">{{ e }}</small>{% endfor %}</div>{% else %}{% include 'expense_management/_field.html' with field=field %}{% endif %}{% endif %}{% endfor %}
 <h3 class="xm-section">Amount breakdown</h3>
 <div id="wrap-service_fixed_fee" class="form-field"><label for="{{ form.service_fixed_fee.id_for_label }}">{{ form.service_fixed_fee.label }}</label>{{ form.service_fixed_fee }}<small class="muted">For monthly fixed pay, enter the agreed monthly fee. Leave at zero for work-only billing.</small>{% for e in form.service_fixed_fee.errors %}<small style="color:#b42318">{{ e }}</small>{% endfor %}</div>
 <div class="form-field" style="grid-column:1/-1">
 <p class="muted">Add work lines for hours, days, tasks, or other units. Amounts are calculated as quantity x rate. The monthly fee and work lines are combined into the bill total.</p>
 {{ line_formset.management_form }}
 {% if line_formset.non_form_errors %}<div class="xm-warn">{{ line_formset.non_form_errors }}</div>{% endif %}
-<div class="table-wrap"><table id="work-lines"><thead><tr><th>Service / work</th><th>Work date / period</th><th>Qty</th><th>Unit</th><th>Rate per unit</th><th>Line total</th><th>Remove</th></tr></thead><tbody id="work-line-rows">
+<div class="table-wrap"><table id="work-lines"><thead><tr><th>Service / work</th><th>Work date / period</th><th>Qty</th><th>Unit</th><th>Rate per unit</th><th>Line total</th><th>Line controls</th></tr></thead><tbody id="work-line-rows">
 {% for line in line_formset %}<tr class="line-row">
 {% for field in line %}{% if field.name != 'DELETE' %}<td>{{ field }}{% for e in field.errors %}<small style="color:#b42318">{{ e }}</small>{% endfor %}</td>{% endif %}{% endfor %}
-<td class="line-total">0.00</td><td>{{ line.DELETE }}</td></tr>{% endfor %}
+<td class="line-total">0.00</td><td><button type="button" class="button secondary line-add" title="Add a work line">+</button> <button type="button" class="button secondary line-remove" title="Remove this work line">-</button><span hidden>{{ line.DELETE }}</span></td></tr>{% endfor %}
 </tbody></table></div>
-<button type="button" class="button secondary" id="add-work-line">+ Add work line</button>
 <p><b>Calculated bill total: <span id="bill-total-preview">0.00</span></b></p>
 </div>
 <h3 class="xm-section">Allocation (optional)</h3>
@@ -27,12 +26,21 @@
 </form>
 <template id="empty-work-line"><tr class="line-row">
 {% for field in line_formset.empty_form %}{% if field.name != 'DELETE' %}<td>{{ field }}</td>{% endif %}{% endfor %}
-<td class="line-total">0.00</td><td>{{ line_formset.empty_form.DELETE }}</td></tr></template>
+<td class="line-total">0.00</td><td><button type="button" class="button secondary line-add" title="Add a work line">+</button> <button type="button" class="button secondary line-remove" title="Remove this work line">-</button><span hidden>{{ line_formset.empty_form.DELETE }}</span></td></tr></template>
+<script src="{% static 'invoice_app/combobox.js' %}"></script>
 <script>
 (function(){
-  const form=document.getElementById('freelancer-bill-form'), rows=document.getElementById('work-line-rows');
+  const rows=document.getElementById('work-line-rows');
   const count=document.getElementById('id_lines-TOTAL_FORMS'), basis=document.getElementById('id_service_basis');
   const fee=document.getElementById('id_service_fixed_fee'), total=document.getElementById('bill-total-preview');
+  function activeRows(){return [...rows.querySelectorAll('.line-row')].filter(row=>!row.hidden);}
+  function updateControls(){
+    const active=activeRows(), last=active[active.length-1];
+    rows.querySelectorAll('.line-row').forEach(row=>{
+      row.querySelector('.line-add').hidden=row!==last;
+      row.querySelector('.line-remove').hidden=active.length<=1;
+    });
+  }
   function amount(row){
     const get=s=>row.querySelector(`[name$="-${s}"]`);
     const q=parseFloat((get('quantity')||{}).value)||0, r=parseFloat((get('unit_rate')||{}).value)||0;
@@ -44,7 +52,7 @@
     if(!monthly&&fee.value) fee.value='0';
     rows.querySelectorAll('.line-row').forEach(row=>{
       const deleted=row.querySelector('input[type=checkbox][name$="-DELETE"]');
-      const val=deleted&&deleted.checked?0:amount(row);
+      const val=row.hidden||(deleted&&deleted.checked)?0:amount(row);
       row.querySelector('.line-total').textContent=val.toFixed(2);
       sum+=val;
     });
@@ -52,14 +60,31 @@
     total.textContent=sum.toFixed(2);
     document.getElementById('wrap-service_fixed_fee').style.display=
       monthly?'':'none';
+    updateControls();
   }
   rows.addEventListener('input',recalc); rows.addEventListener('change',recalc);
   if(basis) basis.addEventListener('change',recalc);
   if(fee) fee.addEventListener('input',recalc);
-  document.getElementById('add-work-line').addEventListener('click',()=>{
+  rows.addEventListener('click',event=>{
+    const add=event.target.closest('.line-add'), remove=event.target.closest('.line-remove');
+    const row=event.target.closest('.line-row');
+    if(!row)return;
+    if(remove){
+      const visible=activeRows();
+      if(visible.length<=1)return;
+      const checkbox=row.querySelector('input[type=checkbox][name$="-DELETE"]');
+      if(checkbox)checkbox.checked=true;
+      row.hidden=true; recalc(); return;
+    }
+    if(!add||row!==activeRows().at(-1))return;
     const template=document.getElementById('empty-work-line');
-    rows.insertAdjacentHTML('beforeend',template.innerHTML.replaceAll('__prefix__',count.value));
-    count.value=String(Number(count.value)+1); recalc();
+    const index=Number(count.value);
+    if(index>=100)return;
+    activeRows().at(-1).insertAdjacentHTML('afterend',template.innerHTML.replaceAll('__prefix__',String(index)));
+    count.value=String(index+1);
+    const added=row.nextElementSibling;
+    added.querySelectorAll('select[data-combo]').forEach(select=>window.QBCombobox?.enhance(select));
+    recalc();
   });
   recalc();
 })();

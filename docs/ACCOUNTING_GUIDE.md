@@ -19,6 +19,8 @@ Accounting journal and ledger period filters use the shared calendar/FY selector
 | `audit` | Append-only AuditEvent log (`/audit/`) | Records saves and deletes of the audited models, plus manual events |
 | `backup` | ZIP backups, verify, restore, retention (`/backups/`) | None |
 
+Company payment receipts are available at `/expenses/payments/`, with shared calendar/FY/custom periods and payee, category, vendor and payment-method filters. Open a payment to review its recorded paid date, amount, method, transaction reference and bank details, download a generated receipt PDF, or email a confirmation. Attachments are optional; when selected, the email includes the payment receipt and freelancer bills also include the company-prepared service statement. Generated receipts reflect saved app data and are not bank-issued proof of transfer.
+
 ## 2. Posting rules (event → Dr / Cr)
 "Bank" means the chosen BankAccount's ledger account. With no bank chosen, it is the module's `*.payment_bank` / `invoice.receipt_bank` mapping, or `cash.default` for cash.
 
@@ -87,7 +89,7 @@ Run a backup first, run the dry-run, read the output, then `--apply`. Re-running
 - **GST:** expenses post gross. Input credit appears only when you mark it eligible (compliance → GST input). Reverse charge, blocked credits (s.17(5)), RCM on imports and e-invoicing are not modelled. Export/LUT invoices post 0 GST.
 - **TDS:**
   - Receivable TDS (from customer deductions) sits in `invoice.tds_receivable` until you offset it against Form 26AS. There is no automated 26AS reconciliation.
-  - Freelancer bills can be entered as a monthly fixed fee plus quantity/rate work lines. The app calculates the line totals and generates a company-prepared service statement (not a tax invoice). Its TDS/net-payable figures are estimates until the first payment, when TDS is calculated using the payment date and configured section/rate. TDS is recorded once per bill and posts to `expense.tds_payable`; annual threshold aggregation is not tracked. Verify rates and treatment with your CA.
+  - Freelancer bills can be entered as a monthly fixed fee plus quantity/rate work lines. The app calculates the line totals and generates a company-prepared service statement (not a tax invoice). A draft can be finalized, posted and fully settled in one action. Its TDS/net-payable figures are estimates until the first payment, when TDS is calculated using the payment date and configured section/rate. TDS is recorded once per bill and posts to `expense.tds_payable`; annual threshold aggregation is not tracked. Verify rates and treatment with your CA.
   - Manpower-supplier and service-provider bills can use the configured section/rate and single-bill threshold. TDS is recorded once on the first payment (or can be overridden manually) and posts to `expense.tds_payable`.
   - GST-registered manpower/service-provider bills use invoice GST; input-credit eligibility remains a separate manual review. Other vendor types retain the existing manual TDS workflow.
   - Salary TDS is whatever the payroll deduction says.

@@ -1,6 +1,7 @@
 """Expense Management views. Every view is wrapped by employee_management's local_only guard
 (no auth in this app by design: keep it bound to 127.0.0.1)."""
 import calendar
+import smtplib
 from datetime import date
 from decimal import Decimal
 
@@ -13,6 +14,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
+from employee_management import email_config as EC
 from employee_management.models import Department, Employee
 from employee_management.security import local_only, private_file_response
 from invoice_app.models import BusinessProfile, Client, ProjectTemplate
@@ -20,13 +22,22 @@ from invoice_app.table_sorting import apply_queryset_sort, sort_table_values
 
 from . import exports, reports, services
 from .forms import (CLAIM_DOC_TYPES, COMPANY_DOC_TYPES, CategoryForm, ClaimForm, CompanyExpenseForm, PaymentForm,
-                    FreelancerBillForm, FreelancerWorkLineFormSet, QuickVendorForm, ReimbursementForm, SubcategoryForm,
-                    VendorForm)
+                    FreelancerBillForm, FreelancerSettlementForm, FreelancerWorkLineFormSet, PaymentConfirmationEmailForm,
+                    QuickVendorForm, ReimbursementForm, SubcategoryForm, VendorForm)
 from .fy import PERIODS, fy_choices, months_between, today
-from .models import (CompanyExpense, CompanyExpenseAttachment, EmployeeExpenseAttachment, EmployeeExpenseClaim,
-                     ExpenseCategory, ExpenseSubcategory, FreelancerBillLine, Vendor, q2)
+from .models import (PAYMENT_METHODS, CompanyExpense, CompanyExpenseAttachment, CompanyExpensePayment,
+                     EmployeeExpenseAttachment, EmployeeExpenseClaim, ExpenseCategory, ExpenseSubcategory,
+                     FreelancerBillLine, Vendor, q2)
+from .payment_email import confirmation_defaults, send_payment_confirmation
 
 C = EmployeeExpenseClaim
+PAYEE_TYPES = [
+    ('', 'All payees'),
+    ('freelancer', 'Freelancers'),
+    ('vendor', 'Other vendors'),
+    ('employee', 'Employees'),
+    ('other', 'Other payees'),
+]
 
 
 def _errs(e):
@@ -428,12 +439,52 @@ def expense_finalize(request, pk):
 
 
 @local_only
+@require_POST
+def freelancer_finalize_and_pay(request, pk):
+    form = FreelancerSettlementForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, '; '.join(
+            f'{key}: {" ".join(errors)}' for key, errors in form.errors.items()))
+        return redirect('exp:expense_detail', pk)
+    try:
+        with transaction.atomic():
+            expense = get_object_or_404(
+                CompanyExpense.objects.select_for_update().select_related('vendor'),
+                pk=pk, vendor__vendor_type='freelancer')
+            if not expense.is_draft or expense.is_cancelled:
+                raise ValidationError('Only a freelancer bill draft can be finalized and paid here.')
+            expense.is_draft = False
+            expense.payment_status = CompanyExpense.UNPAID
+            expense.full_clean()
+            expense.save()
+
+            data = form.cleaned_data
+            tds = data['tds_amount']
+            if tds is None and expense.tax_treatment == CompanyExpense.TAX_TDS:
+                tds, _, _ = services.calculate_bill_tds(expense, data['payment_date'])
+            tds = tds or Decimal('0')
+            amount = q2(expense.total_amount - tds)
+            if amount <= 0:
+                raise ValidationError({'tds_amount': 'TDS must be less than the bill total to record a payment.'})
+            payment = services.record_payment(
+                expense, payment_date=data['payment_date'], method=data['method'], amount=amount,
+                reference=data['reference'], bank_account=data['bank_account'], bank=data['bank'],
+                tds_amount=data['tds_amount'], remarks=data['remarks'])
+        messages.success(
+            request, f'{expense.expense_id} finalized and fully settled. Payment of {payment.amount} recorded.')
+    except ValidationError as error:
+        messages.error(request, _errs(error))
+    return redirect('exp:expense_detail', pk)
+
+
+@local_only
 def expense_detail(request, pk):
     exp = get_object_or_404(CompanyExpense.objects.select_related('vendor', 'category', 'subcategory', 'client',
                                                                    'project', 'department', 'employee'), pk=pk)
     return render(request, 'expense_management/expense_detail.html', dict(
         exp=exp, payments=exp.payments.all(), attachments=exp.attachments.all(), doc_types=COMPANY_DOC_TYPES,
-        pay_form=PaymentForm(initial={'payment_date': today(), 'amount': exp.outstanding_amount or None})))
+        pay_form=PaymentForm(initial={'payment_date': today(), 'amount': exp.outstanding_amount or None}),
+        settle_form=FreelancerSettlementForm(initial={'payment_date': today()})))
 
 
 @local_only
@@ -450,6 +501,110 @@ def expense_payment(request, pk):
     else:
         messages.error(request, '; '.join(f'{k}: {" ".join(v)}' for k, v in form.errors.items()))
     return redirect('exp:expense_detail', pk)
+
+
+@local_only
+def expense_payments(request):
+    from reporting.periods import resolve_standard
+
+    period = resolve_standard(request.GET, default='current_fy')
+    payments = CompanyExpensePayment.objects.filter(
+        payment_date__gte=period.start, payment_date__lte=period.end,
+    ).select_related(
+        'expense', 'expense__vendor', 'expense__employee', 'expense__category', 'expense__subcategory', 'bank',
+    )
+    payee_type = request.GET.get('payee_type', '')
+    if payee_type == 'freelancer':
+        payments = payments.filter(expense__vendor__vendor_type='freelancer')
+    elif payee_type == 'vendor':
+        payments = payments.filter(expense__vendor__isnull=False).exclude(
+            expense__vendor__vendor_type='freelancer')
+    elif payee_type == 'employee':
+        payments = payments.filter(expense__vendor__isnull=True, expense__employee__isnull=False)
+    elif payee_type == 'other':
+        payments = payments.filter(expense__vendor__isnull=True, expense__employee__isnull=True)
+    else:
+        payee_type = ''
+
+    vendor_id = request.GET.get('vendor', '')
+    if vendor_id.isdigit():
+        payments = payments.filter(expense__vendor_id=int(vendor_id))
+    else:
+        vendor_id = ''
+    category_id = request.GET.get('category', '')
+    if category_id.isdigit():
+        payments = payments.filter(expense__category_id=int(category_id))
+    else:
+        category_id = ''
+    method = request.GET.get('method', '')
+    if method in dict(PAYMENT_METHODS):
+        payments = payments.filter(method=method)
+    else:
+        method = ''
+    query = (request.GET.get('q') or '').strip()
+    if query:
+        payments = payments.filter(
+            Q(expense__expense_id__icontains=query)
+            | Q(expense__description__icontains=query)
+            | Q(expense__invoice_number__icontains=query)
+            | Q(reference__icontains=query)
+            | Q(expense__vendor__name__icontains=query)
+            | Q(expense__employee__first_name__icontains=query)
+            | Q(expense__employee__last_name__icontains=query)
+        )
+    payments = payments.order_by('-payment_date', '-pk')
+    return render(request, 'expense_management/payment_receipts.html', dict(
+        payments=payments, period=period, payee_types=PAYEE_TYPES, payee_type=payee_type,
+        categories=ExpenseCategory.objects.order_by('name'), vendors=Vendor.objects.order_by('name'),
+        payment_methods=PAYMENT_METHODS, vendor_id=vendor_id, category_id=category_id, method=method, q=query,
+    ))
+
+
+@local_only
+def expense_payment_receipt(request, pk):
+    payment = get_object_or_404(
+        CompanyExpensePayment.objects.select_related(
+            'expense', 'expense__vendor', 'expense__employee', 'expense__category', 'expense__subcategory', 'bank',
+        ),
+        pk=pk,
+    )
+    defaults = confirmation_defaults(payment)
+    if request.method == 'POST':
+        form = PaymentConfirmationEmailForm(request.POST, initial=defaults)
+        if form.is_valid():
+            config = EC.load_config()
+            try:
+                send_payment_confirmation(
+                    payment, recipient=form.cleaned_data['to_email'], subject=form.cleaned_data['subject'],
+                    body=form.cleaned_data['body'], attach_documents=form.cleaned_data['attach_documents'],
+                    config=config,
+                )
+            except EC.EmailConfigError as error:
+                messages.error(request, str(error))
+            except (smtplib.SMTPException, OSError) as error:
+                messages.error(request, f'Could not send payment confirmation: {EC._clean(error, config)}')
+            else:
+                messages.success(request, f'Payment confirmation sent to {form.cleaned_data["to_email"]}.')
+                return redirect('exp:payment_receipt', pk=payment.pk)
+    else:
+        form = PaymentConfirmationEmailForm(initial=defaults)
+    return render(request, 'expense_management/payment_receipt.html', dict(
+        payment=payment, form=form, total_settlement=payment.amount + payment.tds_amount,
+    ))
+
+
+@local_only
+def expense_payment_receipt_pdf(request, pk):
+    payment = get_object_or_404(
+        CompanyExpensePayment.objects.select_related(
+            'expense', 'expense__vendor', 'expense__employee', 'expense__category', 'bank',
+        ),
+        pk=pk,
+    )
+    from .payment_documents import payment_receipt_pdf
+    response = HttpResponse(payment_receipt_pdf(payment), content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{payment.expense.expense_id}-payment-{payment.pk}-receipt.pdf"'
+    return response
 
 
 @local_only

@@ -1,0 +1,50 @@
+{% extends 'expense_management/xm_base.html' %}{% load exp_tags %}{% block xm_title %}Payment receipt{% endblock %}{% block xm %}
+<div class="page-heading split">
+    <div><p class="eyebrow">Expense payment</p><h1>{{ payment.expense.expense_id }} payment receipt</h1></div>
+    <div class="heading-actions"><a class="button secondary" href="{% url 'exp:payment_receipt_pdf' payment.pk %}">Download receipt PDF</a>
+        <a class="button secondary" href="{% url 'exp:payment_receipts' %}">Back to payments</a></div>
+</div>
+{% if payment.expense.is_cancelled %}<div class="xm-warn">This expense is cancelled; the payment remains in its permanent history.</div>{% endif %}
+<div class="panel">
+    <div class="panel-head"><h2>Payment details</h2><span class="muted">Receipt {{ payment.expense.expense_id }}-PAY-{{ payment.pk }}</span></div>
+    <dl class="xm-dl payment-receipt-details">
+        <dt>Payee</dt><dd>{% if payment.expense.vendor %}{{ payment.expense.vendor.name }}{% elif payment.expense.employee %}{{ payment.expense.employee.full_name }}{% else %}Not recorded{% endif %}</dd>
+        <dt>Expense category</dt><dd>{{ payment.expense.category.name }}{% if payment.expense.subcategory %} / {{ payment.expense.subcategory.name }}{% endif %}</dd>
+        <dt>Description</dt><dd>{{ payment.expense.description }}</dd>
+        <dt>Invoice / bill number</dt><dd>{{ payment.expense.invoice_number|default:"Not provided" }}</dd>
+        <dt>Expense date</dt><dd>{{ payment.expense.expense_date|date:"d-m-Y" }}</dd>
+        <dt>Paid date</dt><dd>{{ payment.payment_date|date:"d-m-Y" }}</dd>
+        <dt>Payment method</dt><dd>{{ payment.get_method_display }}</dd>
+        <dt>Transaction reference</dt><dd>{{ payment.reference|default:"Not provided" }}</dd>
+        <dt>Bank account used</dt><dd>{{ payment.bank_account|default:"Not provided" }}</dd>
+        <dt>Paid from (ledger)</dt><dd>{{ payment.bank|default:"Not provided" }}</dd>
+        <dt>Amount paid</dt><dd>{{ payment.amount|money:payment.expense.currency }}</dd>
+        <dt>TDS deducted</dt><dd>{{ payment.tds_amount|money:payment.expense.currency }}</dd>
+        <dt>Total settlement</dt><dd><strong>{{ total_settlement|money:payment.expense.currency }}</strong></dd>
+        <dt>Remarks</dt><dd>{{ payment.remarks|default:"Not provided" }}</dd>
+    </dl>
+    <p class="muted payment-receipt-note">Generated from recorded expense payment details; this is not bank-issued proof of transfer.</p>
+</div>
+<div class="panel">
+    <div class="panel-head"><h2>Send payment confirmation</h2></div>
+    <p class="muted">The email includes the paid date, amount, payment method and transaction reference. If attachments are selected, a payment receipt PDF is included{% if payment.expense.vendor.vendor_type == 'freelancer' %}, along with the freelancer’s company-prepared service bill{% endif %}.</p>
+    <form method="post" class="payment-email-form">{% csrf_token %}
+        {% for field in form %}
+            {% if field.name == 'attach_documents' %}
+                <div class="form-field check-field payment-email-attachment">{{ field }}<label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                    {% if field.help_text %}<small class="muted">{{ field.help_text }}</small>{% endif %}
+                    {% for error in field.errors %}<small class="error">{{ error }}</small>{% endfor %}
+                </div>
+            {% else %}
+                <div class="form-field{% if field.name == 'body' %} payment-email-body{% endif %}">
+                    <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>
+                    {{ field }}
+                    {% if field.help_text %}<small class="muted">{{ field.help_text }}</small>{% endif %}
+                    {% for error in field.errors %}<small class="error">{{ error }}</small>{% endfor %}
+                </div>
+            {% endif %}
+        {% endfor %}
+        <div class="form-actions"><button class="button primary" type="submit">Send confirmation email</button></div>
+    </form>
+</div>
+{% endblock %}

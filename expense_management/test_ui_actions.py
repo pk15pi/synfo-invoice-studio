@@ -1,8 +1,11 @@
 """UI action rules for the expense module: Edit only when editable, locked documents, no redundant buttons."""
 from datetime import date
 from decimal import Decimal as D
+from unittest.mock import patch
 
+from django.core import mail
 from django.core.exceptions import ValidationError
+from django.test import override_settings
 from django.urls import reverse
 
 from . import services
@@ -120,6 +123,122 @@ class ExpenseUIActionTests(Base):
         body = self.client.get(reverse('exp:all')).content.decode()
         self.assertIn(f'<a href="{claim_detail}">{c.claim_id}</a>', body)
         self.assertIn(f'href="{claim_detail}" title="View details"', body)
+
+
+class ExpensePaymentReceiptTests(Base):
+    def paid_expense(self, vendor, *, description='Payment test expense', payment_date=date(2026, 5, 15)):
+        expense_fields = {}
+        if vendor.vendor_type == 'freelancer':
+            expense_fields = {
+                'service_basis': CompanyExpense.BASIS_MONTHLY,
+                'service_fixed_fee': D('10000'),
+                'gst_amount': D('0'),
+                'cgst_amount': D('0'),
+                'sgst_amount': D('0'),
+                'igst_amount': D('0'),
+            }
+        expense = self.expense(vendor=vendor, description=description, **expense_fields)
+        payment_fields = {'tds_amount': D('0')} if vendor.vendor_type == 'freelancer' else {}
+        payment = services.record_payment(
+            expense, payment_date=payment_date, method='bank_transfer', amount=expense.total_amount,
+            reference=f'UTR-{expense.expense_id}', **payment_fields,
+        )
+        return expense, payment
+
+    def test_register_filters_by_period_payee_and_vendor(self):
+        freelancer = Vendor.objects.create(
+            name='Freelancer Receipt Test', vendor_type='freelancer', email='freelancer@example.com')
+        freelancer_expense, _ = self.paid_expense(freelancer, description='Freelancer design')
+        other_expense, _ = self.paid_expense(self.vendor, description='Hosting bill', payment_date=date(2026, 6, 15))
+
+        response = self.client.get(reverse('exp:payment_receipts'), {
+            'period_mode': 'custom', 'date_from': '2026-05-01', 'date_to': '2026-05-31',
+            'payee_type': 'freelancer', 'vendor': str(freelancer.pk),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, freelancer_expense.expense_id)
+        self.assertNotContains(response, other_expense.expense_id)
+        self.assertContains(response, 'UTR-' + freelancer_expense.expense_id)
+        self.assertContains(response, 'Freelancers')
+        self.assertContains(response, 'data-combo="payment-receipt-category"')
+        self.assertContains(response, 'data-combo="payment-receipt-vendor"')
+        self.assertContains(response, 'invoice_app/combobox.js')
+
+    def test_receipt_pdf_contains_payment_reference_and_date(self):
+        expense, payment = self.paid_expense(self.vendor)
+
+        response = self.client.get(reverse('exp:payment_receipt_pdf', args=[payment.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertIn(b'%PDF', response.content[:10])
+        import pymupdf
+        document = pymupdf.open(stream=response.content, filetype='pdf')
+        text = '\n'.join(page.get_text() for page in document)
+        self.assertIn(expense.expense_id, text)
+        self.assertIn('15-05-2026', text)
+        self.assertIn('UTR-' + expense.expense_id, text)
+
+    def test_receipt_page_shows_payment_details_and_attachment_option(self):
+        expense, payment = self.paid_expense(self.vendor)
+
+        response = self.client.get(reverse('exp:payment_receipt', args=[payment.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '15-05-2026')
+        self.assertContains(response, 'UTR-' + expense.expense_id)
+        self.assertContains(response, 'Bank account used')
+        self.assertContains(response, 'Attach payment receipt')
+        self.assertRegex(response.content.decode(), r'id="id_attach_documents"[^>]*checked')
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_freelancer_confirmation_attaches_receipt_and_service_bill(self):
+        freelancer = Vendor.objects.create(
+            name='Freelancer Email Test', vendor_type='freelancer', email='freelancer@example.com')
+        _expense, payment = self.paid_expense(freelancer, description='Freelancer service')
+        config = {
+            'host': 'smtp.example.com', 'port': '587', 'user': 'sender@example.com',
+            'password': 'test-password', 'use_tls': '1', 'use_ssl': '0',
+            'from_email': 'sender@example.com', 'send_gap_seconds': '0',
+        }
+
+        with patch('expense_management.payment_email.EC.load_config', return_value=config):
+            response = self.client.post(reverse('exp:payment_receipt', args=[payment.pk]), {
+                'to_email': 'freelancer@example.com', 'subject': 'Payment confirmation',
+                'body': 'Your payment has been recorded.', 'attach_documents': 'on',
+            })
+
+        self.assertRedirects(response, reverse('exp:payment_receipt', args=[payment.pk]))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['freelancer@example.com'])
+        self.assertEqual(
+            {attachment[0] for attachment in mail.outbox[0].attachments},
+            {f'{payment.expense.expense_id}-payment-{payment.pk}-receipt.pdf',
+             f'{payment.expense.expense_id}-service-statement.pdf'},
+        )
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_unchecked_attachment_sends_text_only(self):
+        _expense, payment = self.paid_expense(self.vendor)
+        from .payment_email import confirmation_defaults
+        defaults = confirmation_defaults(payment)
+        config = {
+            'host': 'smtp.example.com', 'port': '587', 'user': 'sender@example.com',
+            'password': 'test-password', 'use_tls': '1', 'use_ssl': '0',
+            'from_email': 'sender@example.com', 'send_gap_seconds': '0',
+        }
+
+        with patch('expense_management.payment_email.EC.load_config', return_value=config):
+            response = self.client.post(reverse('exp:payment_receipt', args=[payment.pk]), {
+                'to_email': 'vendor@example.com', 'subject': defaults['subject'],
+                'body': defaults['body'],
+            })
+
+        self.assertRedirects(response, reverse('exp:payment_receipt', args=[payment.pk]))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].attachments, [])
+        self.assertIn(payment.reference, mail.outbox[0].body)
 
 
 class ExpenseFormComboTests(Base):
@@ -279,7 +398,14 @@ class FreelancerBillWorkflowTests(Base):
         data['tds_section'] = '194J'
         page = self.client.get(reverse('exp:freelancer_bill_new') + f"?vendor={data['vendor']}")
         self.assertContains(page, 'Calculated bill total')
-        self.assertContains(page, 'Add work line')
+        self.assertContains(page, 'title="Add a work line"')
+        self.assertContains(page, 'invoice_app/combobox.js')
+        for name in ('freelancer-vendor', 'freelancer-service_basis', 'freelancer-category',
+                     'freelancer-currency', 'freelancer-line-unit'):
+            self.assertContains(page, f'data-combo="{name}"')
+        self.assertContains(page, 'href="/compliance/rules/?kind=tds_section"')
+        self.assertContains(page, 'Configure TDS rules')
+        self.assertNotContains(page, 'id="add-work-line"')
         response = self.client.post(reverse('exp:freelancer_bill_new'), data)
         self.assertEqual(response.status_code, 302)
         expense = CompanyExpense.objects.get(description='November freelancer services')
@@ -333,6 +459,52 @@ class FreelancerBillWorkflowTests(Base):
         self.assertEqual(expense.service_fixed_fee, D('0.00'))
         self.assertEqual(expense.amount_before_tax, D('800.00'))
         self.assertEqual(expense.total_amount, D('800.00'))
+
+    def test_draft_can_be_posted_and_marked_paid_in_one_step(self):
+        from compliance.models import StatutoryRule
+
+        StatutoryRule.objects.create(kind=StatutoryRule.TDS, key='194J', effective_from=date(2026, 4, 1),
+                                     params={'rate': '10', 'threshold_single': None})
+        data = self.bill_data()
+        data['tds_section'] = '194J'
+        self.client.post(reverse('exp:freelancer_bill_new'), data)
+        expense = CompanyExpense.objects.get(description='November freelancer services')
+        detail = self.client.get(reverse('exp:expense_detail', args=[expense.pk]))
+        self.assertContains(detail, 'Finalize, post &amp; mark paid')
+        self.assertContains(detail, 'data-combo="freelancer-settlement-method"')
+
+        response = self.client.post(reverse('exp:freelancer_finalize_and_pay', args=[expense.pk]), {
+            'payment_date': '2026-11-30',
+            'method': 'bank_transfer',
+            'reference': 'UTR-FREELANCER',
+            'bank_account': '',
+            'bank': '',
+            'tds_amount': '',
+            'remarks': '',
+        })
+        self.assertEqual(response.status_code, 302)
+        expense.refresh_from_db()
+        payment = expense.payments.get()
+        self.assertFalse(expense.is_draft)
+        self.assertEqual(expense.payment_status, CompanyExpense.PAID)
+        self.assertEqual((payment.amount, payment.tds_amount), (D('1620.00'), D('180.00')))
+        self.assertEqual(expense.outstanding_amount, D('0.00'))
+
+    def test_failed_tds_calculation_keeps_freelancer_draft_unposted(self):
+        self.client.post(reverse('exp:freelancer_bill_new'), self.bill_data())
+        expense = CompanyExpense.objects.get(description='November freelancer services')
+        self.client.post(reverse('exp:freelancer_finalize_and_pay', args=[expense.pk]), {
+            'payment_date': '2026-11-30',
+            'method': 'bank_transfer',
+            'reference': '',
+            'bank_account': '',
+            'bank': '',
+            'tds_amount': '',
+            'remarks': '',
+        })
+        expense.refresh_from_db()
+        self.assertTrue(expense.is_draft)
+        self.assertFalse(expense.payments.exists())
 
     def test_vendor_profile_links_to_freelancer_bill(self):
         freelancer = Vendor.objects.create(name='Freelancer Link', vendor_type='freelancer')
