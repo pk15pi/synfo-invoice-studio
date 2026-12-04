@@ -117,6 +117,16 @@ class NumberingTests(Fixture):
         self.assertEqual(Invoice.objects.count(), 0)
         self.assertEqual(BusinessProfile.current().next_invoice_number, start)
 
+    def test_missing_action_does_not_create_invoice(self):
+        start = self.profile.next_invoice_number
+        data = self.post_data()
+        data.pop('action')
+        response = self.client.post(reverse('new_invoice'), data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Choose Save, Preview, or Download.')
+        self.assertEqual(Invoice.objects.count(), 0)
+        self.assertEqual(BusinessProfile.current().next_invoice_number, start)
+
     def test_edit_does_not_consume(self):
         self.client.post(reverse('new_invoice'), self.post_data())
         inv = Invoice.objects.get()
@@ -126,6 +136,20 @@ class NumberingTests(Fixture):
         self.assertEqual(BusinessProfile.current().next_invoice_number, n)
         self.assertEqual(inv.total, D('70000') + D('143225'))
         self.assertTrue(inv.lines.first().amount_overridden)
+
+    def test_missing_action_does_not_save_invoice_edit(self):
+        self.client.post(reverse('new_invoice'), self.post_data())
+        inv = Invoice.objects.get()
+        original_total = inv.total
+        next_number = BusinessProfile.current().next_invoice_number
+        data = self.post_data(line_amount=['70000', ''])
+        data.pop('action')
+        response = self.client.post(reverse('invoice_edit', args=[inv.pk]), data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Choose Save, Preview, or Download.')
+        inv.refresh_from_db()
+        self.assertEqual(inv.total, original_total)
+        self.assertEqual(BusinessProfile.current().next_invoice_number, next_number)
 
     def test_sequential_and_collision_skip(self):
         Invoice.objects.create(client=self.client_obj, invoice_number=self.profile.next_number(), due_date=date.today())

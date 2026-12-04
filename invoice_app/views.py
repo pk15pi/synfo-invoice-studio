@@ -526,11 +526,14 @@ def invoice_edit(request, pk=None):
             data = services.parse_invoice_post(request.POST, client, profile, invoice=invoice)
             for e in data.errors:
                 messages.error(request, e)
-            action = request.POST.get('action', 'save')
+            action = request.POST.get('action')
+            valid_actions = ('preview', 'preview_manual', 'download', 'save')
             missing_manual_number = action == 'preview_manual' and not data.pdf_number_override
             if missing_manual_number:
                 messages.error(request, 'Enter a manual PDF number to preview with that number.')
-            if not data.errors and not missing_manual_number:
+            if action not in valid_actions:
+                messages.error(request, 'Choose Save, Preview, or Download.')
+            if not data.errors and action in valid_actions and not missing_manual_number:
                 if action in ('preview', 'preview_manual', 'download'):
                     number = invoice.invoice_number if invoice else None
                     inv, lines = services.unsaved_invoice(data, number)
