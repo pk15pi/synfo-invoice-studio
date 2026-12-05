@@ -1,8 +1,8 @@
 /* Submit a server-side filter form while the user types in its search box, so results
    update without pressing Apply. The field keeps focus and caret after the reload. */
 (() => {
-  const forms = document.querySelectorAll('form[data-filter-form][data-live-search]');
-  if (!forms.length) return;
+  const searchSelector = 'input[type="search"], input[name="q"], input[name$="_search"], ' +
+    'input[placeholder*="search" i], input[aria-label*="search" i]';
   const KEY = 'qb-live-search-focus';
   const DELAY = 400;
   let store = null;
@@ -11,6 +11,11 @@
   const isSearchInput = input => !input.disabled && !input.readOnly && !input.matches(
     '.flatpickr-input, [type="hidden"], [type="date"], [type="number"], [type="email"], [type="password"], [type="file"]'
   );
+
+  const isLiveSearchInput = input => isSearchInput(input) && !input.hasAttribute('data-filter') &&
+    input.form && input.form.method.toLowerCase() === 'get';
+  const inputs = [...document.querySelectorAll(searchSelector)].filter(isLiveSearchInput);
+  if (!inputs.length) return;
 
   const submitLater = (input, state) => {
     window.clearTimeout(state.timer);
@@ -24,8 +29,7 @@
     }, DELAY);
   };
 
-  document.querySelectorAll('form[data-filter-form][data-live-search] input[name="q"], form[data-filter-form][data-live-search] input[name$="_search"]').forEach(input => {
-    if (!isSearchInput(input)) return;
+  inputs.forEach(input => {
     const state = { value: input.value, timer: 0 };
     input.addEventListener('input', () => {
       if (input.isComposing) return;
@@ -43,13 +47,8 @@
   try { store.removeItem(KEY); } catch (e) { /* ignore */ }
   const separator = saved.indexOf('\n');
   if (separator < 0 || saved.slice(0, separator) !== location.pathname) return;
-  let input = null;
-  try {
-    input = document.querySelector(
-      'form[data-filter-form][data-live-search] input[name="' + CSS.escape(saved.slice(separator + 1)) + '"]'
-    );
-  } catch (e) { return; }
-  if (!input || !isSearchInput(input)) return;
+  const input = inputs.find(candidate => candidate.name === saved.slice(separator + 1));
+  if (!input) return;
   input.focus({ preventScroll: true });
   if (typeof input.setSelectionRange === 'function') {
     const end = input.value.length;

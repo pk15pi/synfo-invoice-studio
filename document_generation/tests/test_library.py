@@ -49,6 +49,24 @@ class StandardDocumentLibraryTests(TestCase):
             object_id=str(version.pk), action='create',
         ).exists())
 
+    def test_template_library_defaults_to_active_status(self):
+        active = DocumentTemplate.objects.create(
+            document_type=self.document_type, name='Active library template', code='active-library-template',
+            status=DocumentTemplate.STATUS_ACTIVE,
+        )
+        inactive = DocumentTemplate.objects.create(
+            document_type=self.document_type, name='Inactive library template', code='inactive-library-template',
+            status=DocumentTemplate.STATUS_INACTIVE,
+        )
+
+        response = self.client.get(reverse('document_generation:templates'))
+        self.assertEqual(response.context['selected_status'], DocumentTemplate.STATUS_ACTIVE)
+        self.assertContains(response, active.name)
+        self.assertNotContains(response, inactive.name)
+
+        response = self.client.get(reverse('document_generation:templates'), {'status': ''})
+        self.assertContains(response, inactive.name)
+
     def test_categories_and_document_types_can_be_created_edited_and_codes_are_unique(self):
         response = self.client.post(reverse('document_generation:categories'), {
             'code': 'phase3-test-category', 'name': 'Phase 3 Test Category',

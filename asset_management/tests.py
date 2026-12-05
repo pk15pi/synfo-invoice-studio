@@ -22,7 +22,7 @@ from . import receipt_email, receipt_pdf, services
 from .forms import AssetForm
 from .models import (
     Asset, AssetAcknowledgement, AssetAssignment, AssetCategory, AssetEvent, AssetLease, AssetLocation,
-    AssetMaintenance, AssetSettings,
+    AssetMaintenance, AssetSettings, ConsumableItem,
 )
 from .services import next_asset_code, next_handover_code
 
@@ -455,6 +455,20 @@ class AssetFeatureTests(TestCase):
         location.refresh_from_db()
         self.assertEqual(location.name, 'Manesar Warehouse')
         self.assertFalse(location.is_active)
+
+    def test_consumables_default_to_active(self):
+        active = ConsumableItem.objects.create(item_code='ACTIVE-1', name='Active stock', category=self.category)
+        inactive = ConsumableItem.objects.create(
+            item_code='INACTIVE-1', name='Inactive stock', category=self.category, is_active=False,
+        )
+
+        response = self.client.get(reverse('assets:consumables'))
+        self.assertEqual(response.context['active'], '1')
+        self.assertContains(response, active.name)
+        self.assertNotContains(response, inactive.name)
+
+        response = self.client.get(reverse('assets:consumables'), {'active': ''})
+        self.assertContains(response, inactive.name)
 
     def test_asset_edit_saves_while_with_company(self):
         response = self.client.post(

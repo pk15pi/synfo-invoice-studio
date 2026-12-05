@@ -586,7 +586,7 @@ def consumables(request):
             Q(item_code__icontains=search) | Q(name__icontains=search)
             | Q(vendor_name__icontains=search) | Q(category__name__icontains=search)
         )
-    is_active = request.GET.get('active', '')
+    is_active = request.GET.get('active', '1')
     if is_active == '1':
         rows = rows.filter(is_active=True)
     elif is_active == '0':

@@ -364,6 +364,26 @@ class CategoryVendorTests(Base):
 
         self.assertEqual([vendor.name for vendor in response.context['rows']], ['Freelancer One'])
 
+    def test_vendors_default_to_active(self):
+        inactive = Vendor.objects.create(name='Inactive Vendor', status=Vendor.INACTIVE)
+
+        response = self.client.get(reverse('exp:vendors'))
+        self.assertEqual(response.context['status'], Vendor.ACTIVE)
+        self.assertContains(response, self.vendor.name)
+        self.assertNotContains(response, inactive.name)
+
+        response = self.client.get(reverse('exp:vendors'), {'status': ''})
+        self.assertContains(response, inactive.name)
+
+    def test_vendor_search_enables_live_filtering(self):
+        Vendor.objects.create(name='Live Search Vendor')
+
+        response = self.client.get(reverse('exp:vendors'), {'q': 'Live Search'})
+
+        self.assertContains(response, 'data-live-search')
+        self.assertContains(response, 'filter_live_search.js')
+        self.assertEqual([vendor.name for vendor in response.context['rows']], ['Live Search Vendor'])
+
 
 class ReportTests(Base):
     def test_reports_and_exports(self):

@@ -269,7 +269,7 @@ def client_delete(request, pk):
 
 
 def _status_filter(request, qs):
-    status = request.GET.get('status', 'all')
+    status = request.GET.get('status', 'active')
     if status == 'active':
         qs = qs.filter(active=True)
     elif status == 'inactive':
@@ -993,7 +993,7 @@ def format_templates(request):
     from django.db.models import Count
     qs = InvoiceFormatTemplate.objects.annotate(n_clients=Count('clients', distinct=True),
                                                 n_invoices=Count('invoices', distinct=True))
-    status = request.GET.get('status', 'all')
+    status = request.GET.get('status', 'active')
     if status == 'active':
         qs = qs.filter(is_active=True)
     elif status == 'inactive':
@@ -1182,7 +1182,7 @@ def description_templates(request):
     from django.db.models import Count
     qs = InvoiceDescriptionTemplate.objects.annotate(n_projects=Count('projects', distinct=True),
                                                      n_lines=Count('used_on_lines', distinct=True))
-    status = request.GET.get('status', 'all')
+    status = request.GET.get('status', 'active')
     if status == 'active':
         qs = qs.filter(is_active=True)
     elif status == 'inactive':

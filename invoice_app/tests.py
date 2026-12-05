@@ -14,7 +14,9 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from . import billing, services
-from .models import BusinessProfile, Client, Invoice, ProjectTemplate
+from .models import (
+    BusinessProfile, Client, Invoice, InvoiceDescriptionTemplate, InvoiceFormatTemplate, ProjectTemplate,
+)
 from .pdf import layout as L
 from .pdf import render_invoice_pdf
 from .pdf.from_models import build_invoice_data
@@ -557,6 +559,45 @@ class ActiveFlagAndComboboxTests(TestCase):
         c = Client.objects.create(name='New')
         self.assertTrue(c.active)
         self.assertTrue(ProjectTemplate.objects.create(client=c, name='X').active)
+
+    def test_customer_and_project_lists_default_to_active(self):
+        cases = (
+            (reverse('clients'), 'Live Co', 'Gone Co'),
+            (reverse('projects_hub'), 'Alice - Alpha', 'Bob - Beta'),
+            (reverse('projects', args=[self.on.pk]), 'Alice - Alpha', 'Bob - Beta'),
+        )
+        for url, active_name, inactive_name in cases:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.context['status'], 'active')
+                self.assertContains(response, active_name)
+                self.assertNotContains(response, inactive_name)
+
+        response = self.client.get(reverse('clients'), {'status': 'all'})
+        self.assertContains(response, 'Gone Co')
+        response = self.client.get(reverse('projects_hub'), {'status': 'all'})
+        self.assertContains(response, 'Bob - Beta')
+
+    def test_invoice_template_lists_default_to_active(self):
+        InvoiceFormatTemplate.objects.create(name='Active format test', code='active-format-test')
+        InvoiceFormatTemplate.objects.create(
+            name='Inactive format test', code='inactive-format-test', is_active=False,
+        )
+        InvoiceDescriptionTemplate.objects.create(name='Active description test', template_text='Active description')
+        InvoiceDescriptionTemplate.objects.create(
+            name='Inactive description test', template_text='Inactive description', is_active=False,
+        )
+
+        for url, active_name, inactive_name in (
+            (reverse('format_templates'), 'Active format test', 'Inactive format test'),
+            (reverse('description_templates'), 'Active description test', 'Inactive description test'),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.context['status'], 'active')
+                self.assertContains(response, active_name)
+                self.assertNotContains(response, inactive_name)
+                self.assertContains(self.client.get(url, {'status': 'all'}), inactive_name)
 
     def test_invoice_dropdowns_hide_inactive(self):
         r = self.client.get(reverse('new_invoice'))

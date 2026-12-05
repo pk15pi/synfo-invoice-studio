@@ -539,7 +539,7 @@ def type_library(request):
 @local_only
 def template_library(request):
     query = request.GET.get('q', '').strip()[:100]
-    status = request.GET.get('status', '').strip()[:12]
+    status = request.GET.get('status', DocumentTemplate.STATUS_ACTIVE).strip()[:12]
     templates = DocumentTemplate.objects.select_related('document_type', 'category', 'active_version')
     if query:
         templates = templates.filter(

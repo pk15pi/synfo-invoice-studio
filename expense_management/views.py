@@ -868,10 +868,11 @@ def vendors(request):
     vendor_type = request.GET.get('vendor_type', '')
     if vendor_type in dict(Vendor.TYPES):
         qs = qs.filter(vendor_type=vendor_type)
-    if request.GET.get('status') in (Vendor.ACTIVE, Vendor.INACTIVE):
-        qs = qs.filter(status=request.GET['status'])
+    status = request.GET.get('status', Vendor.ACTIVE)
+    if status in (Vendor.ACTIVE, Vendor.INACTIVE):
+        qs = qs.filter(status=status)
     return render(request, 'expense_management/vendors.html', dict(
-        rows=qs, q=q, params=request.GET, vendor_types=Vendor.TYPES, vendor_type=vendor_type))
+        rows=qs, q=q, params=request.GET, vendor_types=Vendor.TYPES, vendor_type=vendor_type, status=status))
 
 
 @local_only
