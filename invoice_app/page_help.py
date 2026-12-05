@@ -39,7 +39,7 @@ _add("profile_edit", "Business profile", "Maintain the company identity and cont
      related=["Invoice PDFs, document generation and report headers may use these details."])
 _add("clients", "Customer list", "Find customer records and open customer-specific work.",
      "Customer master records reduce repeated entry and connect invoices and projects to the right client. Invoice email starts off for every customer until you enable it.",
-     ["Search or filter the list.", "Open a customer to see its details and linked projects.", "Use Add customer to create a new record.", "Use the mail icon to enable or disable invoice email for a customer (confirm first)."],
+     ["Type in Search to update the list as you type; Active customers are shown by default. Choose All or Inactive to change the status filter.", "Open a customer to see its details and linked projects.", "Use Add customer to create a new record.", "Use the mail icon to enable or disable invoice email for a customer (confirm first)."],
      rules=["Use the customer status controls to deactivate/reactivate where available; deleting a customer may be restricted when records refer to it.", "Invoice email must be enabled before Email invoices can select or send to that customer."],
      related=["Customer records are used by invoices, projects, manpower deployments and recruitment agreements.", "Email invoices respects each customer’s invoice-email active flag."])
 _add("client_add client_edit", "Add or edit customer", "Enter the customer identity, billing preferences, contact information and invoice email settings.",
@@ -59,7 +59,7 @@ _add("client_document", "Customer document", "View or retrieve a document associ
      related=["Customer details and the shared document index."])
 _add("projects_hub projects", "Project list", "Review projects and their customer relationships.",
      "Projects provide reusable work context for invoices and manpower deployments.",
-     ["Filter or search the project list if controls are shown.", "Open a project or its customer to review linked work.", "Use Add project to create a project under the appropriate customer."],
+     ["Type in Search to update the list as you type; Active projects are shown by default. Choose All or Inactive to change the status filter.", "Open a project or its customer to review linked work.", "Use Add project to create a project under the appropriate customer."],
      rules=["Project billing settings may affect invoice line descriptions or calculations; verify them before billing."],
      related=["Customer master, invoice creation and manpower deployment."])
 _add("project_add project_edit", "Add or edit project", "Record a project under its customer and set the project-specific billing details.",
@@ -163,12 +163,12 @@ _add("performance_review:daily_brief_analytics", "Daily Brief Analytics", "Revie
      related=["Daily Brief Entry & Records."])
 _add("description_templates description_template_add description_template_edit", "Invoice description templates", "Manage reusable invoice descriptions for common work items.",
      "Templates speed up invoice entry while keeping line descriptions consistent.",
-     ["Choose or create a description template.", "Edit the wording and any available classification fields.", "Save and select the template on an invoice when appropriate."],
+     ["The template list shows Active descriptions by default; choose All or Inactive to change the status filter.", "Choose or create a description template.", "Edit the wording and any available classification fields.", "Save and select the template on an invoice when appropriate."],
      rules=["Review the inserted wording on each invoice; a template does not confirm that the service was delivered."],
      related=["Invoice creation and customer projects."])
 _add("format_templates format_template_add format_template_edit format_template_preview", "Invoice format templates", "Configure or preview the presentation used for invoice documents.",
      "Format templates control invoice layout and branding, not the underlying accounting values.",
-     ["Choose the format to create, edit or preview.", "Review visible layout options and sample content.", "Save changes and preview an invoice before using the format operationally."],
+     ["The format list shows Active templates by default; choose All or Inactive to change the status filter.", "Choose the format to create, edit or preview.", "Review visible layout options and sample content.", "Save changes and preview an invoice before using the format operationally."],
      rules=["A visual format does not change invoice totals, tax or ledger postings."],
      related=["Business profile, invoice creation and invoice PDFs."])
 _add("invoice_list", "Invoice list", "Search issued and draft invoices and open an invoice record.",
@@ -425,6 +425,11 @@ _add("exp:expense_new exp:expense_edit", "Add or edit company expense", "Record 
      ["Enter the transaction date and category.", "Select or enter the vendor/payee and invoice/reference details.", "Enter the amount, tax and allocation details.", "Attach supporting evidence and save as a draft.", "Review the draft and finalize it before recording a payment."],
      rules=["Draft expenses stay out of the accounting ledger and financial reports until finalized.", "Use the actual transaction/document amount and verified tax treatment. Avoid duplicate entries for the same purchase."],
      related=["Expense categories, vendors, attachments, bank transactions and reports."])
+_add("exp:freelancer_bill_new exp:freelancer_bill_edit", "Freelancer bill", "Create or edit a draft bill for services provided by a freelancer.",
+     "The freelancer bill captures service terms, work lines, tax withholding and the expense details needed for payment.",
+     ["Select the freelancer and enter the bill date, service period and invoice details.", "For monthly services, enter a fixed fee; for work-based services, add itemized work lines with quantity and rate.", "Review the calculated amount and withholding details, then save the bill as a draft.", "Open the saved expense to review, finalize and record payment."],
+     rules=["Use a monthly fixed fee or work-based lines as applicable; do not enter both.", "Verify the agreement, invoice and tax-withholding details before finalizing."],
+     related=["Expense details, vendors, payment receipts and accounting."])
 _add("exp:expense_detail", "Expense details", "Review one company expense, its payment state and attachments.",
      "This page lets you verify the recorded expense before changing or paying it.",
      ["Compare vendor, date, amount, category and reference with the source.", "Edit the record while it is a draft.", "Finalize the draft to post it to the ledger, then record payment if needed."],
@@ -472,7 +477,7 @@ _add("exp:claim_action exp:claim_reimburse", "Claim decision or reimbursement", 
      related=["Claim details, employee records, bank and accounting."])
 _add("exp:vendors", "Expense vendors", "Review suppliers/payees used on expense entries.",
      "Vendor records help keep expense payee details consistent.",
-     ["Search the vendor list.", "Open the vendor to review details and linked expenses.", "Add or edit vendor details only from verified source records."],
+     ["Type in Search to update the list as you type; Active vendors are shown by default. Use Status to show inactive vendors or any status.", "Open the vendor to review details and linked expenses.", "Add or edit vendor details only from verified source records."],
      rules=["Do not delete a vendor that is linked to financial records; deactivate it if that is the supported option."],
      related=["Company expenses, categories and accounting."])
 _add("exp:vendor_new exp:vendor_edit exp:vendor_quick_add", "Add or edit expense vendor", "Enter verified supplier/payee details for future expense recording.",
@@ -703,7 +708,7 @@ PAGE_GUIDES["document_generation:types"]["steps"].append(
     "Set Require expiry for agreement types that need an expiry date; an expiry date is captured when an approved version is issued.")
 _add("document_generation:templates", "Document templates", "Browse templates by document type and lifecycle state.",
      "Only active templates with approved active versions are available to normal generation.",
-     ["Start typing in Search or change a filter to update results automatically.", "Open a template to review its version history.", "Draft changes as a new version, then submit and follow the approval workflow."],
+     ["The list defaults to Active templates. Start typing in Search or change the status filter to update results automatically; choose another lifecycle status or All statuses when needed.", "Open a template to review its version history.", "Draft changes as a new version, then submit and follow the approval workflow."],
      rules=["Do not use review/inactive legal content as approved production wording."],
      related=["Template versions, clause library and document generation."])
 _add("document_generation:template_new document_generation:template_edit document_generation:template_duplicate", "Create or edit document template", "Define a template’s purpose, type, format and draft content.",
@@ -1010,6 +1015,21 @@ _add("assets:assignment_receipt", "Asset handover receipt", "Upload the signed h
             "Email is sent only when the employee has an email address and outgoing email is configured. A failure is recorded on the assignment.",
             "Receipts are stored privately; download them from this page rather than forwarding the file outside the company."],
      related=["Assignments, asset details, document management and employee email settings."])
+_add("assets:assignment_transfer", "Transfer asset", "Transfer an active asset assignment to another employee.",
+     "A transfer closes the current assignment and creates a new assignment for the receiving employee.",
+     ["Confirm the asset and current employee.", "Select the receiving employee and enter the transfer date and handover details.", "Submit the transfer and review the new assignment receipt."],
+     rules=["Only active assignments can be transferred.", "Record a transfer only after confirming the physical handover."],
+     related=["Asset assignments, asset details and handover receipts."])
+_add("assets:asset_mark_lost", "Mark asset as lost", "Record an asset as lost when it can no longer be located.",
+     "This workflow records the loss date and supporting remarks in the asset lifecycle.",
+     ["Confirm the asset identity and check its current custody.", "Enter the loss date and any relevant remarks.", "Submit and verify the lost status in the asset details."],
+     rules=["Return all active assignments before marking an asset as lost.", "A disposed asset cannot be marked as lost."],
+     related=["Asset details, assignments and lifecycle history."])
+_add("assets:asset_dispose", "Dispose of asset", "Record the disposal of an asset that is no longer held by the company.",
+     "Disposal records the date, method, proceeds and remarks in the asset lifecycle.",
+     ["Confirm the asset identity and enter the disposal date and method.", "Record any proceeds and supporting remarks.", "Submit and verify the disposed status in the asset details."],
+     rules=["Return all active assignments before disposing of an asset.", "Verify any disposal proceeds against the supporting evidence and accounting records."],
+     related=["Asset details, assignments and accounting."])
 _add("assets:lease_new assets:lease_update", "Asset lease", "Record or update a lease agreement for an asset.",
      "Lease records capture the counterparty, term and commercial terms associated with a leased asset.",
      ["Select the asset and enter the lease counterparty and term.", "Confirm commencement, expiry and payment details.", "Review the lease list for expiry and renewal follow-ups."],
@@ -1027,7 +1047,7 @@ _add("assets:categories assets:category_new assets:category_edit", "Asset catego
      related=["Asset register, consumables and asset locations."])
 _add("assets:consumables assets:consumable_new assets:consumable_edit assets:consumable_detail", "Consumables", "Track stock of consumable items such as pens, paper and office supplies.",
      "Consumables use a simple stock balance: stock in raises the balance and issue lowers it. Issues do not require strict per-person allocation.",
-     ["Review the consumable list and current stock levels.", "Use Add consumable to create a new item and set its opening stock, reorder level and unit cost.", "Use Stock in to record new purchases received, or Issue to record items given out.", "Low stock is flagged when current stock is at or below the reorder level."],
+     ["The consumable list shows Active items by default. Type in Search to update results as you type; use State to show All or Inactive items.", "Use Add consumable to create a new item and set its opening stock, reorder level and unit cost.", "Use Stock in to record new purchases received, or Issue to record items given out.", "Low stock is flagged when current stock is at or below the reorder level."],
      rules=["Employee is optional when issuing consumables; they are general-use items not tied to strict custody tracking.", "Current stock is only changed through Stock in and Issue, not directly on the item form."],
      related=["Asset register and asset categories."])
 _add("assets:consumable_restock assets:consumable_issue", "Consumable stock in and issue", "Record consumable stock received or issued.",
@@ -1136,6 +1156,8 @@ NON_PAGE_ROUTES = {
     "document_generation:notification_mark_read", "document_generation:compliance_run",
     "document_generation:compliance_requirement_toggle",
     "performance_review:daily_brief_delete",
+    "financial_reporting:reconciliation_run", "financial_reporting:audit_evaluate",
+    "financial_reporting:compliance_submission_file",
     "financial_reporting:report_run_download", "financial_reporting:package_generate",
     "financial_reporting:package_download",
     "document_generation:template_duplicate", "document_generation:template_new_version",
@@ -1150,6 +1172,7 @@ NON_PAGE_ROUTES = {
     "exp:expense_cancel", "exp:expense_finalize", "geo_states", "geo_districts", "business_logo", "exp:expense_attach", "exp:claim_action", "exp:claim_reimburse", "exp:claim_attach",
     "exp:att_view", "exp:att_download", "exp:att_replace", "exp:att_delete", "exp:vendor_toggle", "exp:category_toggle",
     "exp:category_delete", "exp:vendor_quick_add", "client_document", "client_delete", "client_toggle", "client_toggle_email", "project_toggle",
+    "exp:freelancer_statement", "exp:payment_receipt_pdf", "exp:freelancer_finalize_and_pay",
     "project_delete", "description_template_toggle", "description_template_delete", "format_template_preview",
     "format_template_toggle", "format_template_delete", "line_description", "invoice_pdf", "invoice_finalize",
     "invoice_post_ledger", "invoice_cancel", "invoice_delete", "credit_note_cancel", "invoice_pdf_manual", "invoice_email_send", "invoice_email_send_json", "invoice_email_template_delete", "email_template_delete", "email_template_set_salary_default",
@@ -1178,4 +1201,32 @@ for _route in _period_filter_routes.split():
     _guide = PAGE_GUIDES.get(_route)
     if _guide:
         _guide['notes'].append(_period_filter_help)
+
+# Search guidance for pages with a search field or live table filter.
+_search_filter_help = (
+    "Type in Search to narrow the results as you go; any other selected filters on the page remain in effect."
+)
+_search_filter_routes = (
+    "clients projects_hub projects manpower_deployments recruitment_dashboard invoice_email new_invoice invoice_edit "
+    "receipts invoice_list exp:all exp:claims exp:review exp:payment_receipts exp:vendors em:employees em:payslips "
+    "em:payslip_email assets:register assets:assignments assets:categories assets:consumables assets:leases "
+    "assets:locations assets:maintenance bank:import_draft_rows bank:import_review acc:accounts acc:journal audit:log "
+    "docs:list document_generation:acknowledgements document_generation:catalogue document_generation:clauses "
+    "document_generation:document_reports document_generation:expiring document_generation:history "
+    "document_generation:lifecycle_dashboard document_generation:notification_history "
+    "document_generation:pending_approvals document_generation:sharing_dashboard document_generation:signed "
+    "document_generation:template_versions document_generation:templates document_generation:client_documents "
+    "document_generation:freelancer_documents document_generation:candidate_documents "
+    "document_generation:employee_documents document_generation:internal_documents "
+    "document_generation:vendor_documents financial_reporting:catalogue "
+    "performance_review:daily_brief_records performance_review:daily_brief_analytics"
+)
+for _route in _search_filter_routes.split():
+    _guide = PAGE_GUIDES[_route]
+    _existing_help = " ".join(
+        [_guide["overview"], _guide["purpose"], *_guide["steps"], *_guide["notes"]]
+    ).lower()
+    if "as you type" not in _existing_help and "automatically" not in _existing_help:
+        if _search_filter_help not in _guide["notes"]:
+            _guide["notes"].append(_search_filter_help)
 
